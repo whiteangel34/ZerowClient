@@ -4,6 +4,8 @@
 
 A performance-first Minecraft: Java Edition launcher with its own in-game client, in a black-and-white suit-display style.
 
+You can contact me under: leonbottinger3@gmail.com
+
 ```
 launcher/        Electron app (Windows): versions, Java, accounts, launching, FPS tuning, content, AI Doctor, friends
 mod/             The in-game part (Fabric, Minecraft 1.21.11): title screen, pause menu, effects, friends
