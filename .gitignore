@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+!launcher/build/
+launcher/build/*
+!launcher/build/installer/
+.gradle/
+.kotlin/
+run/
+out/
+*.log
+.env
+.DS_Store

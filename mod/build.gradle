@@ -1,0 +1,40 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+}
+
+version = project.mod_version
+group = 'net.zerow'
+base { archivesName = 'zerow' }
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    // No Fabric API and no other mods: Zerow is self-contained.
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
+tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+
+java { withSourcesJar() }
+
+jar { from('LICENSE') { rename { "${it}_${base.archivesName.get()}" } } }
+
+// Local test runs only: ./gradlew runClient -PzerowBridge=port:token
+loom {
+    runs {
+        client {
+            if (project.hasProperty('zerowBridge')) vmArg "-Dzerow.bridge=${project.property('zerowBridge')}"
+            if (project.hasProperty('zerowAccount')) vmArg "-Dzerow.account=${project.property('zerowAccount')}"
+        }
+    }
+}

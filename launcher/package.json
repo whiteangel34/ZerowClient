@@ -1,0 +1,72 @@
+{
+  "name": "zerow-client",
+  "productName": "ZerowClient",
+  "version": "1.0.0",
+  "description": "ZerowClient: a performance-first Minecraft launcher",
+  "main": "src/main/main.js",
+  "author": "TomboyHunters",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis portable",
+    "dist:dir": "electron-builder --win dir",
+    "test:friends": "electron --no-sandbox test/social-e2e.electron.js"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.18"
+  },
+  "devDependencies": {
+    "electron": "^45.8.0",
+    "electron-builder": "^26.0.12",
+    "peer": "^1.0.2",
+    "peerjs": "^1.5.5",
+    "resedit": "^2.0.3"
+  },
+  "build": {
+    "appId": "net.zerow.client",
+    "productName": "ZerowClient",
+    "artifactName": "ZerowClient-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/resedit/**"
+    ],
+    "extraResources": [
+      {
+        "from": "mod",
+        "to": "mod",
+        "filter": [
+          "*.jar"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "ZerowClient",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "ZerowClient-Setup-${version}.${ext}"
+    },
+    "afterPack": "build/afterPack.js",
+    "portable": {
+      "artifactName": "ZerowClient-Portable-${version}.${ext}"
+    }
+  }
+}

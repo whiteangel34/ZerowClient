@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://textures.minecraft.net; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'none'">
+<title>ZerowClient</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="motion.css">
+</head>
+<body>
+<canvas id="universe"></canvas>
+<div class="hexgrid"></div>
+
+<header class="titlebar">
+  <div class="brand">
+    <img class="brandlogo" src="assets/logo.png" alt="">
+    <span class="brandname">ZEROW<b>CLIENT</b></span>
+    <span class="tag">PERFORMANCE · v1.0</span>
+  </div>
+  <div class="drag"></div>
+  <div class="account-chip" id="accountChip" title="Account"></div>
+  <div class="winbtns">
+    <button data-win="min" title="Minimize">&#8211;</button>
+    <button data-win="max" title="Maximize">&#9633;</button>
+    <button data-win="close" class="close" title="Close">&#10005;</button>
+  </div>
+</header>
+
+<nav class="sidebar glass" id="nav">
+  <button data-page="play" class="active"><i class="sock" data-icon="play"></i><span>Play</span></button>
+  <button data-page="versions"><i class="sock" data-icon="versions"></i><span>Versions</span></button>
+  <button data-page="performance"><i class="sock" data-icon="gauge"></i><span>Performance</span></button>
+  <button data-page="content"><i class="sock" data-icon="cube"></i><span>Content</span><em class="badge" id="stagedBadge" hidden>0</em></button>
+  <button data-page="friends"><i class="sock" data-icon="friends"></i><span>Friends</span><em class="badge" id="friendsBadge" hidden>0</em></button>
+  <button data-page="doctor"><i class="sock" data-icon="doctor"></i><span>AI Doctor</span><em class="badge red" id="crashBadge" hidden>!</em></button>
+  <button data-page="settings"><i class="sock" data-icon="settings"></i><span>Settings</span></button>
+  <div class="navpill" id="navpill"></div>
+  <div class="nowplaying" id="nowPlaying" hidden>
+    <img id="npCover" alt="">
+    <div class="npinfo"><b id="npTitle"></b><span id="npArtist"></span><div class="npbar"><i id="npFill"></i></div><small><span id="npPos">0:00</span><span id="npDur">0:00</span></small></div>
+  </div>
+</nav>
+
+<main id="main">
+  <!-- PLAY -->
+  <section class="page active" id="page-play">
+    <div class="hero glass">
+      <div class="hero-left">
+        <div class="eyebrow">SELECTED PROFILE</div>
+        <h1 id="heroName">Zerow</h1>
+        <div class="herometa" id="heroMeta"></div>
+        <div class="engine" id="engineLine"></div>
+      </div>
+      <img class="herologo" src="assets/logo.png" alt="">
+      <div class="hero-right">
+        <div class="reactor" id="reactor"><i></i><i></i><i></i><b id="reactorPct"></b></div>
+        <button class="play" id="playBtn"><span>PLAY</span></button>
+        <div class="progress" id="progress" hidden><div class="pbar"><i id="pfill"></i></div><span id="ptext"></span></div>
+      </div>
+    </div>
+
+    <div class="live glass" id="livePanel" hidden>
+      <div class="livehead"><span class="dot"></span>LIVE<span class="sep">·</span><span id="liveGpu">waiting for game…</span><button class="ghost danger sm" id="killBtn"><span class="bi" data-icon="power"></span>Stop game</button></div>
+      <div class="livegrid">
+        <div class="stat"><small>FPS</small><b id="sFps" class="num">–</b></div>
+        <div class="stat"><small>1% LOW</small><b id="sLow" class="num">–</b></div>
+        <div class="stat"><small>FRAME</small><b id="sFrame" class="num">–</b></div>
+        <div class="stat"><small>RAM</small><b id="sRam" class="num">–</b></div>
+        <div class="stat"><small>CULLED</small><b id="sCull" class="num">–</b></div>
+        <canvas id="fpsGraph" width="520" height="70"></canvas>
+      </div>
+    </div>
+
+    <div class="sectionhead"><h2>Profiles</h2><button class="ghost" id="newProfileBtn"><span class="bi" data-icon="plus"></span>New profile</button></div>
+    <div class="profiles" id="profiles"></div>
+  </section>
+
+  <!-- VERSIONS -->
+  <section class="page" id="page-versions">
+    <div class="sectionhead"><h2>All Minecraft versions</h2>
+      <div class="filters" id="vfilters">
+        <button data-t="release" class="on">Release</button><button data-t="snapshot">Snapshot</button><button data-t="old_beta">Beta</button><button data-t="old_alpha">Alpha</button>
+      </div>
+      <input class="search" id="vsearch" placeholder="Search versions…">
+    </div>
+    <div class="vlegend"><span class="chip fabric">FABRIC</span> Fabric available <span class="chip zerow">ZEROW</span> full in-game Zerow (HUD, menu, own FPS engine)</div>
+    <div class="vlist glass" id="vlist"><div class="empty">Loading versions…</div></div>
+  </section>
+
+  <!-- PERFORMANCE -->
+  <section class="page" id="page-performance">
+    <div class="cols">
+      <div class="card glass wide engine-card">
+        <h3><i class="sock" data-icon="spark"></i>Render engine <span class="sub" id="engineProfile"></span><button class="gold sm maxperf" id="maxPerf"><span class="bi" data-icon="gauge"></span>Max performance</button></h3>
+        <div class="row"><label>Engine<small>Vulkan replaces Minecraft's 30-year-old OpenGL path: far less CPU and driver overhead, usually the biggest FPS jump. Shader packs only run on OpenGL, so shaders switch to the OpenGL engine.</small></label>
+          <div class="seg" id="engineSeg"><button data-v="auto">Auto</button><button data-v="vulkan">Vulkan</button><button data-v="opengl">OpenGL</button></div></div>
+        <div class="enginestatus" id="engineStatus"><b class="engname">–</b><span class="engwhy"></span><span class="engmods"></span></div>
+        <div class="enginemeasure" id="engineMeasure" hidden><span class="engbars"></span><button class="ghost sm" id="remeasure"><span class="bi" data-icon="reload"></span>Measure again</button></div>
+        <div class="row"><label>Boost mods<small>Lithium (faster game logic), FerriteCore (less RAM, fewer GC stutters), BadOptimizations (skips work that isn't needed), Krypton (faster networking), Moonrise (smoother chunk loading in singleplayer) and, on OpenGL, ImmediatelyFast (batched HUD and text drawing). They change nothing you can see.</small></label><div class="toggle" id="boostToggle"></div></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="chip"></i>Java &amp; memory</h3>
+        <div class="row"><label>Memory <em id="ramHint"></em></label><div class="seg" id="ramMode"><button data-v="auto">Auto</button><button data-v="manual">Manual</button></div></div>
+        <div class="slider" data-key="ramMB" data-min="1024" data-max="16384" data-step="256" data-unit="MB" data-scope="settings"></div>
+        <div class="row"><label>Garbage collector<small>G1 suits most PCs. ZGC can be smoother on 8+ cores (Java 21+).</small></label><div class="seg" data-setting="gc"><button data-v="g1">G1</button><button data-v="zgc">ZGC</button></div></div>
+        <div class="row"><label>CPU priority</label><div class="seg" data-setting="priority"><button data-v="normal">Normal</button><button data-v="above">Above normal</button><button data-v="high">High</button></div></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="route"></i>System routing</h3>
+        <div class="row"><label>Route to dedicated GPU<small>Pins Java to your strongest graphics card (fixes laptops running on Intel/AMD integrated graphics).</small></label><div class="toggle" data-setting="gpuRouting"></div></div>
+        <div class="gpus" id="gpuList"></div>
+        <div class="row"><label>Performance power plan while playing<small>Switches Windows to High performance during the game and back afterwards.</small></label><div class="toggle" data-setting="powerBoost"></div></div>
+        <div class="row"><label>Current power plan</label><span class="num" id="powerPlan">–</span></div>
+      </div>
+      <div class="card glass wide">
+        <h3><i class="sock" data-icon="gauge"></i>Game settings <span class="sub" id="perfProfileName"></span></h3>
+        <div class="row"><label>Preset</label><div class="seg" id="presetSeg"><button data-v="balanced">Balanced</button><button data-v="competitive">Competitive</button><button data-v="potato">Potato PC</button><button data-v="">Custom</button></div></div>
+        <div class="grid2">
+          <div class="slider" data-key="renderDistance" data-min="2" data-max="32" data-step="1" data-unit="chunks" data-scope="options"></div>
+          <div class="slider" data-key="simulationDistance" data-min="5" data-max="32" data-step="1" data-unit="chunks" data-scope="options"></div>
+          <div class="slider" data-key="maxFps" data-min="30" data-max="260" data-step="10" data-unit="FPS" data-max-label="Unlimited" data-scope="options"></div>
+          <div class="slider" data-key="fov" data-min="30" data-max="110" data-step="1" data-unit="°" data-scope="options"></div>
+        </div>
+        <div class="row"><label>VSync<small>Off = more FPS and less input lag.</small></label><div class="toggle" data-option="enableVsync"></div></div>
+      </div>
+      <div class="card glass wide">
+        <h3><i class="sock" data-icon="zerow"></i>Zerow engine <span class="sub">our own in-game optimizations · 1.21.11</span></h3>
+        <div class="row"><label>Occlusion culling<small>Skips entities and chests hidden behind walls.</small></label><div class="toggle" data-setting="occlusionCulling"></div></div>
+        <div class="grid2">
+          <div class="slider" data-key="entityDistance" data-min="16" data-max="128" data-step="8" data-unit="blocks" data-scope="settings"></div>
+          <div class="slider" data-key="blockEntityDistance" data-min="16" data-max="128" data-step="8" data-unit="blocks" data-scope="settings"></div>
+          <div class="slider" data-key="particleLimit" data-min="500" data-max="10000" data-step="500" data-unit="max" data-scope="settings"></div>
+          <div class="slider" data-key="unfocusedFps" data-min="0" data-max="60" data-step="5" data-unit="FPS" data-min-label="Off" data-scope="settings"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONTENT -->
+  <section class="page" id="page-content">
+    <div class="sectionhead"><h2>Content <span class="sub" id="contentProfile"></span></h2>
+      <div class="filters" id="ctabs"><button data-k="mods" class="on">Mods</button><button data-k="resourcepacks">Resource packs</button><button data-k="shaderpacks">Shaders</button></div>
+    </div>
+    <div class="staged glass" id="stagedBar" hidden><b>New mods are ready.</b> Mods can't load into a running game, so Zerow restarts it and puts you back where you were.<button class="gold sm" id="relaunchBtn"><span class="bi" data-icon="reload"></span>Quick relaunch &amp; rejoin</button></div>
+    <div class="shadersupport glass" id="shaderSupport" hidden>
+      <div><b>Shader support</b><small>Shader packs need Iris, and Iris needs Sodium (OpenGL). While this is on, the profile uses the OpenGL engine instead of Vulkan.</small></div>
+      <div class="toggle" id="shaderToggle"></div>
+    </div>
+    <div class="drop glass" id="drop">
+      <div class="dropin"><i class="sock big" data-icon="upload"></i><b>Drop files here</b><span>Mods (.jar), resource packs or shader packs (.zip). Zerow sorts them for you.</span>
+        <div class="btns"><button class="gold sm" id="addFiles"><span class="bi" data-icon="upload"></span>Add files</button><button class="ghost sm" id="openFolder"><span class="bi" data-icon="folder"></span>Open folder</button><button class="ghost sm" id="reloadLive" hidden><span class="bi" data-icon="reload"></span>Reload in game</button></div>
+      </div>
+    </div>
+    <div class="items" id="items"></div>
+  </section>
+
+  <!-- DOCTOR -->
+  <section class="page" id="page-friends">
+    <div class="friends-off glass" id="friendsOff" hidden><i class="sock big" data-icon="friends"></i><h3>Friends</h3><p id="friendsOffText"></p><button class="gold sm" id="friendsOffAction" hidden>Sign in with Microsoft</button></div>
+    <div class="friends" id="friendsOn">
+      <div class="fcol glass">
+        <div class="fme" id="fMe"></div>
+        <form class="fadd" id="fAddForm" autocomplete="off"><input id="fAddName" maxlength="16" placeholder="Add a friend by Minecraft name" spellcheck="false"><button class="gold sm" type="submit"><span class="bi" data-icon="addfriend"></span>Add</button></form>
+        <div class="fsection" id="fJoinReqs"></div>
+        <div class="fsection" id="fRequests"></div>
+        <div class="flist" id="fList"></div>
+      </div>
+      <div class="fmain glass" id="fMain">
+        <div class="fhost" id="fHost"></div>
+        <div class="fempty" id="fEmpty"><i class="sock big" data-icon="chat"></i><h3>Pick a friend</h3><p>Chat, invite them into your singleplayer world, or join theirs. No port forwarding: you connect directly and encrypted.</p></div>
+        <div class="fpanel" id="fPanel" hidden>
+          <div class="fhead" id="fHead"></div>
+          <div class="fchat" id="fChat"></div>
+          <form class="fsend" id="fSendForm" autocomplete="off"><input id="fSendText" maxlength="500" placeholder="Message"><button class="ghost sm" type="submit" title="Send"><span class="bi" data-icon="send"></span></button></form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page" id="page-doctor">
+    <div class="cols">
+      <div class="card glass wide">
+        <h3><i class="sock" data-icon="doctor"></i>Crash analysis <span class="sub" id="crashSub">no crash yet</span></h3>
+        <div id="crashOut" class="findings"><div class="empty">When the game crashes, Zerow checks the crash report, the log and your mods here automatically.</div></div>
+        <div class="btns"><button class="ghost sm" id="scanLatest">Check latest log</button><button class="gold sm" id="aiCrash"><span class="bi" data-icon="spark"></span>Deep analysis with AI</button></div>
+        <div id="aiCrashOut"></div>
+      </div>
+      <div class="card glass wide">
+        <h3><i class="sock" data-icon="gauge"></i>FPS &amp; lag check</h3>
+        <div id="perfOut" class="findings"><div class="empty">Play for a minute, then run the check. It uses live stats from the game.</div></div>
+        <div class="btns"><button class="ghost sm" id="runPerf">Run check</button><button class="gold sm" id="aiPerf"><span class="bi" data-icon="spark"></span>Ask AI about my FPS</button></div>
+        <div id="aiPerfOut"></div>
+      </div>
+      <div class="card glass wide">
+        <h3><i class="sock" data-icon="spark"></i>Ask Zerow AI</h3>
+        <div class="chat" id="chat"></div>
+        <div class="ask"><input id="askInput" class="field" placeholder="e.g. My game freezes for a second every few seconds"><button class="gold sm" id="askBtn">Ask</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings">
+    <div class="cols">
+      <div class="card glass">
+        <h3><i class="sock" data-icon="profile"></i>Accounts</h3>
+        <div id="accounts" class="accounts"></div>
+        <div class="btns"><button class="gold sm" id="msLogin">Sign in with Microsoft</button><button class="ghost sm" id="offlineBtn">Add offline account</button></div>
+        <div id="loginBox" class="loginbox" hidden></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="settings"></i>Launcher</h3>
+        <div class="row"><label>Friends network<small>Leave empty to use the free public broker. Or run the included friends-server and enter its address, e.g. wss://friends.example.com/zerow. It only introduces players; your game, chat and friends never pass through it.</small></label><input class="field" data-setting-text="friendsBroker" placeholder="public broker" spellcheck="false"></div>
+        <div class="row"><label>Extra STUN / TURN<small>Optional, comma separated. A TURN relay helps the rare networks where direct connections fail: turn:user:password@host:3478</small></label><input class="field" data-setting-text="friendsIce" placeholder="none" spellcheck="false"></div>
+        <div class="row"><label>After launching</label><div class="seg" data-setting="afterLaunch"><button data-v="minimize">Minimize</button><button data-v="hide">Hide</button><button data-v="keep">Stay open</button></div></div>
+        <div class="row"><label>Show snapshots</label><div class="toggle" data-setting="showSnapshots"></div></div>
+        <div class="row"><label>Clock format</label><div class="seg" data-setting="clock24h"><button data-v="true">24 h</button><button data-v="false">12 h</button></div></div>
+        <div class="row"><label>Title screen widgets<small>Music, clock and profile on the Minecraft title screen.</small></label><div class="toggle" data-setting="musicWidget"></div></div>
+        <div class="row"><label>Frosted glass<small>In-game panels blur and bend what is behind them (OpenGL; classic panels under Vulkan).</small></label><div class="toggle" data-setting="fxGlass"></div></div>
+        <div class="row"><label>Zerow menu blur<small>Smoother blur with a focus pull behind every menu. Follows Minecraft's Menu Background Blur setting.</small></label><div class="toggle" data-setting="fxBlur"></div></div>
+        <div class="row"><label>Bloom<small>Lights, rings and text glow on ZerowClient screens. Menus only, never in gameplay.</small></label><div class="toggle" data-setting="fxBloom"></div></div>
+        <div class="row"><label>Holographic heads<small>Scan lines, lit edges and glitches on the 3D player heads.</small></label><div class="toggle" data-setting="fxHolo"></div></div>
+        <div class="row"><label>Data folder</label><button class="ghost sm" id="openData">Open</button></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="spark"></i>AI Doctor</h3>
+        <p class="note">The rule engine works offline. For deep analysis and chat, add an Anthropic API key (console.anthropic.com). Logs are cleaned of tokens and your Windows user name before they are sent.</p>
+        <div class="row"><label>API key <em id="keyState"></em></label><input type="password" id="aiKey" class="field" placeholder="sk-ant-…"><button class="ghost sm" id="saveKey">Save</button></div>
+        <div class="row"><label>Model</label><input id="aiModel" class="field" data-setting-text="aiModel"></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="key"></i>Microsoft login setup</h3>
+        <p class="note">Microsoft only lets registered apps log into Minecraft. One-time setup: create an app in Azure (Microsoft Entra), allow "public client flows", then request Minecraft API access from Mojang for its client ID. Paste the client ID here.</p>
+        <div class="row"><label>Azure client ID</label><input id="clientId" class="field" data-setting-text="msClientId" placeholder="00000000-0000-0000-0000-000000000000"></div>
+        <div class="btns"><button class="ghost sm" data-open="https://learn.microsoft.com/entra/identity-platform/quickstart-register-app">Register an app</button><button class="ghost sm" data-open="https://aka.ms/mce-reviewappid">Request Minecraft access</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden><div class="modalbox glass" id="modalBox"></div></div>
+<div class="dropoverlay" id="dropOverlay" hidden><div><i class="sock big" data-icon="upload"></i><b>Drop to add to your profile</b></div></div>
+<div class="toasts" id="toasts"></div>
+
+<script src="icons.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+<script src="motion.js"></script>
+</body>
+</html>

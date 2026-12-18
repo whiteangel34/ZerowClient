@@ -1,0 +1,123 @@
+/* ZerowClient launcher motion layer: boot sequence, page and list entrances, ripples,
+   springs, light sweeps. Everything here is decoration; turning it off changes no behaviour.
+   prefers-reduced-motion (in styles.css) switches all of it off. */
+
+:root { --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.16, 1, .3, 1); }
+
+@keyframes zRise   { from { opacity: 0; transform: translateY(18px) scale(.985); } }
+@keyframes zLeft   { from { opacity: 0; transform: translateX(-26px); } }
+@keyframes zRight  { from { opacity: 0; transform: translateX(26px); } }
+@keyframes zDrop   { from { opacity: 0; transform: translateY(-22px); } }
+@keyframes zPop    { 0% { opacity: 0; transform: scale(.4); } 70% { opacity: 1; transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes zFade   { from { opacity: 0; } }
+@keyframes zScan   { from { transform: translateY(-10vh); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { transform: translateY(110vh); opacity: 0; } }
+@keyframes zUnfold { 0% { opacity: 0; transform: translateY(-50%) scaleX(.25) scaleY(.85); } 60% { opacity: .14; } 100% { transform: translateY(-50%); } }
+@keyframes zFloat  { 50% { transform: translateY(calc(-50% - 6px)); } }
+@keyframes zGlint  { 0%, 72% { background-position: 160% 0; } 100% { background-position: -60% 0; } }
+@keyframes zRipple { from { transform: translate(-50%, -50%) scale(0); opacity: .45; } to { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+@keyframes zDrift  { to { background-position: 56px 97px; } }
+@keyframes zBreath { 50% { box-shadow: 0 0 60px rgba(242,242,242,.6); } }
+@keyframes zRing   { from { transform: scale(.6); opacity: .9; } to { transform: scale(2.1); opacity: 0; } }
+@keyframes zToastIn  { 0% { opacity: 0; transform: translateX(60px) scale(.96); } 100% { opacity: 1; transform: none; } }
+@keyframes zToastOut { to { opacity: 0; transform: translateX(60px) scale(.96); } }
+@keyframes zDrain  { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes zModalIn  { from { opacity: 0; transform: translateY(24px) scale(.94); } }
+@keyframes zModalOut { to { opacity: 0; transform: translateY(14px) scale(.96); } }
+@keyframes zIconHop { 40% { transform: translateY(-3px) rotate(-8deg) scale(1.12); } 100% { transform: none; } }
+
+/* ---------- boot sequence (first second after the window opens) ---------- */
+body.zboot .titlebar { animation: zDrop .7s var(--out) both .05s; }
+body.zboot .sidebar { animation: zLeft .8s var(--out) both .12s; }
+body.zboot .sidebar > button { animation: zLeft .55s var(--out) both; animation-delay: calc(.3s + var(--i, 0) * 60ms); }
+body.zboot .nowplaying { animation: zRise .6s var(--out) both .8s; }
+body.zboot .herologo { animation: zUnfold 1.3s var(--spring) both .35s, zFloat 7s ease-in-out infinite 1.7s; }
+body.zboot::after { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 100; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.95), transparent);
+  box-shadow: 0 0 24px 4px rgba(255,255,255,.35); animation: zScan 1.1s cubic-bezier(.65,0,.35,1) both; }
+.herologo { animation: zFloat 7s ease-in-out infinite; }
+.hexgrid { animation: zDrift 40s linear infinite; }
+
+/* ---------- pages: content cascades in on every page change ---------- */
+.page.zenter > * { animation: zRise .6s var(--out) both; animation-delay: calc(var(--i, 0) * 70ms); }
+.page.zenter .row, .page.zenter .slider { animation: zRight .5s var(--out) both; animation-delay: calc(120ms + var(--j, 0) * 35ms); }
+.page.zenter .engine span { animation: zPop .45s var(--spring) both; animation-delay: calc(350ms + var(--j, 0) * 50ms); }
+
+/* ---------- lists: new items pop in one after another ---------- */
+.zpop { animation: zRise .5s var(--out) both; animation-delay: calc(var(--k, 0) * 40ms); }
+
+/* ---------- ripples on press ---------- */
+.zrip { position: relative; overflow: hidden; }
+.zripple { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(255,255,255,.55), rgba(255,255,255,0) 70%);
+  animation: zRipple .6s var(--out) forwards; z-index: 3; }
+.gold .zripple, .play .zripple, .toggle.on .zripple { background: radial-gradient(circle, rgba(0,0,0,.25), rgba(0,0,0,0) 70%); }
+
+/* ---------- buttons ---------- */
+.gold, .ghost { position: relative; overflow: hidden; }
+.gold::after, .ghost::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-130%);
+  background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%); transition: transform 0s; }
+.ghost::after { background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.12) 50%, transparent 70%); }
+.gold:hover::after, .ghost:hover::after { transform: translateX(130%); transition: transform .7s var(--out); }
+.gold:active, .ghost:active { transform: scale(.96); }
+.gold:hover, .ghost:hover { transform: translateY(-1px); }
+.play { animation: zBreath 3.2s ease-in-out infinite; }
+.play:hover::after { animation-duration: 1.2s; }
+.play::before { content: ''; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none; box-shadow: 0 0 0 2px rgba(255,255,255,.6); opacity: 0; }
+.play:hover::before { animation: zRing 1.2s var(--out) infinite; }
+
+/* ---------- sidebar ---------- */
+.sidebar > button .sock { transition: transform .3s var(--spring); }
+.sidebar > button:hover .sock { transform: scale(1.1) rotate(-6deg); }
+.sidebar > button.active .sock { animation: zIconHop .5s var(--spring); }
+.sidebar > button span { transition: transform .3s var(--out), letter-spacing .3s var(--out); }
+.sidebar > button:hover span { transform: translateX(3px); }
+.navpill { transition: transform .5s var(--spring); }
+.badge:not([hidden]) { animation: zPop .5s var(--spring) both; }
+
+/* ---------- cards: lift, 3D tilt and a light that follows the cursor ---------- */
+.profile, .item, .vrow, .acc, .finding { --mx: 50%; --my: 50%; }
+.profile { transform-style: preserve-3d; transition: transform .35s var(--out), box-shadow .35s; }
+.profile:hover { transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px); }
+.profile::after, .item::after, .vrow::after, .acc::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(220px circle at var(--mx) var(--my), rgba(255,255,255,.10), transparent 60%); }
+.item, .vrow, .acc { position: relative; }
+.profile:hover::after, .item:hover::after, .vrow:hover::after, .acc:hover::after { opacity: 1; }
+.vrow, .item, .acc { transition: background .25s, transform .3s var(--out); }
+.vrow:hover, .item:hover { transform: translateX(3px); }
+
+/* ---------- toggles and sliders: springy ---------- */
+.toggle::after { transition: left .45s var(--spring), width .2s var(--out), background .25s; }
+.toggle:active::after { width: 24px; }
+.toggle.on:active::after { left: 18px; }
+.slider .knob { transition: transform .3s var(--spring); }
+.slider.drag .knob::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,255,255,.6); animation: zRing 1s var(--out) infinite; }
+.slider .shead b { display: inline-block; transition: transform .2s var(--spring); }
+.slider .shead b.zbump { transform: scale(1.18); }
+.filters button, .seg button { transition: color .2s, background .3s var(--out), transform .3s var(--spring); }
+.filters button.on, .seg button.on { animation: zPop .4s var(--spring); }
+
+/* ---------- logos: a light sweeps over them ---------- */
+.zshine { position: relative; display: inline-block; line-height: 0; }
+.zshine::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+  -webkit-mask: url(assets/logo.png) center / contain no-repeat; mask: url(assets/logo.png) center / contain no-repeat;
+  background: linear-gradient(105deg, transparent 42%, rgba(255,255,255,1) 50%, transparent 58%) 0 0 / 300% 100% no-repeat;
+  animation: zGlint 6s ease-in-out infinite 1.4s; }
+
+/* ---------- now playing, live panel, progress ---------- */
+.npbar i { transition: width 1s linear; }
+.nowplaying img { transition: transform .5s var(--spring); }
+.nowplaying img.zflip { animation: zPop .6s var(--spring); }
+.live:not([hidden]) { animation: zRise .6s var(--out) both; }
+.progress:not([hidden]) { animation: zFade .4s both; }
+.num { display: inline-block; }
+
+/* ---------- modal and toasts ---------- */
+.modal:not([hidden]) { animation: zFade .3s both; }
+.modal:not([hidden]) .modalbox { animation: zModalIn .5s var(--spring) both; }
+.modal.zclosing { animation: zFade .22s reverse both; }
+.modal.zclosing .modalbox { animation: zModalOut .22s var(--out) both; }
+.toast { position: relative; overflow: hidden; animation: zToastIn .55s var(--spring) both; }
+.toast.zout { animation: zToastOut .35s var(--out) forwards; }
+.toast::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; transform-origin: left; background: rgba(255,255,255,.35);
+  animation: zDrain var(--life, 3.8s) linear forwards; }
+
+@media (prefers-reduced-motion: reduce) { body.zboot::after { display: none; } }

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "zerow",
+  "version": "${version}",
+  "name": "ZerowClient",
+  "description": "ZerowClient in-game part: title screen HUD, pause menu, live reload and Zerow's own FPS engine.",
+  "authors": ["TomboyHunters"],
+  "license": "All-Rights-Reserved",
+  "icon": "assets/zerow/icon.png",
+  "environment": "client",
+  "entrypoints": { "client": ["net.zerow.client.ZerowMod"] },
+  "mixins": ["zerow.mixins.json"],
+  "depends": { "fabricloader": ">=0.17.0", "minecraft": "1.21.11", "java": ">=21" },
+  "custom": { "modmenu": { "badges": ["library"], "parent": { "id": "zerow" } } }
+}
