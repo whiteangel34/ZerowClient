@@ -18,7 +18,10 @@ const { createFriends } = require('./social-glue');
 
 // Chromium: no GPU vsync throttle on our own window, keep it light while the game runs
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
-if (!app.requestSingleInstanceLock()) app.quit();
+// a second start only brings the open window to the front ('second-instance' below): it must not
+// start its own media watcher, friends connection or power-plan restore before quitting
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.exit(0);
 
 let win = null;
 const session = new GameSession();
@@ -31,6 +34,16 @@ let cachedGpus = null;
 const media = new MediaWatcher((buf) => nativeImage.createFromBuffer(buf).resize({ width: 64, height: 64, quality: 'best' }).toPNG());
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+
+// Last line of defence: a background error is written to launcher-logs/main.log and shown
+// as a normal message instead of Electron's "JavaScript error in the main process" box.
+function logMainError(kind, err) {
+  const text = `[${new Date().toISOString()}] ${kind}: ${(err && err.stack) || err}\n`;
+  try { fs.appendFileSync(path.join(ensure(P.logs), 'main.log'), text); } catch { /* nowhere to write */ }
+  try { send('toast', { kind: 'error', text: `Something went wrong in the background: ${(err && err.message) || err}` }); } catch { /* window gone */ }
+}
+process.on('uncaughtException', (e) => logMainError('uncaught', e));
+process.on('unhandledRejection', (e) => logMainError('unhandled promise', e));
 
 function createWindow() {
   win = new BrowserWindow({
@@ -48,6 +61,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!primary) return;
+  // a power plan left on High performance by a session the launcher did not see end
+  perf.restorePowerPlan().catch(() => {});
   ensure(P.root);
   createWindow();
   media.start();
@@ -86,18 +102,32 @@ session.on('started', (info) => {
   if (s.afterLaunch === 'hide' && win) win.hide();
   // GPU focus: the launcher steps back so the game gets the CPU and GPU first
   if (s.gpuFocus !== false) {
-    steppedBack = app.getAppMetrics().map((m) => m.pid);
+    // only the launcher's own page and its GPU process: the main and network processes carry
+    // friends' connections to your world, which must keep full speed
+    const page = win && !win.isDestroyed() ? win.webContents.getOSProcessId() : 0;
+    steppedBack = app.getAppMetrics().filter((m) => m.pid === page || m.type === 'GPU').map((m) => m.pid);
     perf.stepBack(steppedBack, true);
   }
 });
 session.on('bridge-connected', () => {
   const s = config.load().settings;
-  session.bridge.send({ type: 'config', settings: pick(s, ['occlusionCulling', 'entityDistance', 'blockEntityDistance', 'particleLimit', 'unfocusedFps', 'musicWidget', 'clockWidget', 'profileWidget', 'clock24h', 'fxGlass', 'fxBlur', 'fxBloom', 'fxHolo']) });
+  session.bridge.send({ type: 'config', settings: pick(s, Object.keys(GAME_OWNED)) });
   if (media.state) session.bridge.send({ type: 'media', ...pick(media.state, ['title', 'artist', 'source', 'playing', 'posMs', 'durMs']), cover: media.state.cover || '' });
   send('game-state', { running: true, bridge: true });
   friends.onBridgeConnected();
 });
+// Settings the player changed in game: the launcher keeps them (otherwise the next start would undo them)
+const GAME_OWNED = { occlusionCulling: 'boolean', entityDistance: 'number', blockEntityDistance: 'number', particleLimit: 'number',
+  unfocusedFps: 'number', musicWidget: 'boolean', clockWidget: 'boolean', profileWidget: 'boolean', clock24h: 'boolean',
+  fxGlass: 'boolean', fxBlur: 'boolean', fxBloom: 'boolean', fxHolo: 'boolean' };
 session.on('bridge', (m) => {
+  if (m.type === 'settings' && m.settings && typeof m.settings === 'object') {
+    const patch = {};
+    for (const [k, t] of Object.entries(GAME_OWNED)) if (typeof m.settings[k] === t) patch[k] = m.settings[k];
+    const cur = config.load().settings;
+    if (Object.keys(patch).some((k) => cur[k] !== patch[k])) { config.setSettings(patch); send('settings-changed', patch); }
+    return;
+  }
   if (m.type === 'stats') {
     samples.push({ ...m, t: Date.now() });
     if (samples.length > 600) samples.shift();
@@ -116,6 +146,18 @@ session.on('exit', async (info) => {
   runningVersion = '';
   if (steppedBack.length) { perf.stepBack(steppedBack, false); steppedBack = []; }
   friends.onExit();
+  // keep what the player changed in game (render distance, FPS cap, FOV, ...) for the next launch
+  try {
+    const inst = config.instance(info.instanceId);
+    const back = perf.optionsFromFile(info.gameDir);
+    const effective = { ...(inst.preset && perf.PRESETS[inst.preset] ? perf.PRESETS[inst.preset] : {}), ...(inst.options || {}) };
+    const changed = Object.keys(back).filter((k) => k in effective && effective[k] !== back[k]);
+    if (changed.length) {
+      const options = { ...(inst.options || {}) };
+      for (const k of changed) options[k] = back[k];
+      config.upsertInstance({ id: inst.id, options, preset: null });
+    }
+  } catch { /* options.txt missing or unreadable: keep the profile as it is */ }
   const pend = content.applyPending(info.instanceId);
   send('game-state', { running: false, code: info.code });
   if (win && !win.isVisible()) win.show();
@@ -151,6 +193,7 @@ function pick(o, keys) { const r = {}; for (const k of keys) r[k] = o[k]; return
 function strip(result) { const { context, ...rest } = result; return { ...rest, hasContext: !!context }; }
 
 async function doLaunch({ instanceId, quickPlay }) {
+  if (session.busy) throw new Error(session.running ? 'The game is already running.' : 'The game is already starting.');
   const s = config.load().settings;
   const account = await auth.activeSession(s.msClientId);
   if (!account) throw new Error('Add an account first (top right).');
@@ -158,7 +201,13 @@ async function doLaunch({ instanceId, quickPlay }) {
   samples.length = 0;
   runningVersion = (config.instance(instanceId) || {}).version || '';
   friends.onLaunch(runningVersion);
-  return session.launch({ instanceId, account, quickPlay }, (p) => send('progress', p));
+  try {
+    return await session.launch({ instanceId, account, quickPlay }, (p) => send('progress', p));
+  } catch (e) {
+    // never got to start: friends should not keep seeing "in game"
+    if (!session.running) { runningVersion = ''; friends.onExit(); }
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- IPC
@@ -199,7 +248,12 @@ handle('settings:set', (patch) => {
 handle('instance:save', (inst) => config.upsertInstance(inst));
 handle('instance:remove', (id) => config.removeInstance(id));
 handle('instance:select', (id) => config.select(id));
-handle('instance:openFolder', (id, sub) => shell.openPath(ensure(path.join(P.instanceDir(id), sub || ''))));
+handle('data:openFolder', () => shell.openPath(ensure(P.root)));
+const OPEN_FOLDERS = new Set(['', 'mods', 'resourcepacks', 'shaderpacks', 'saves', 'screenshots', 'logs', 'config', 'crash-reports']);
+handle('instance:openFolder', (id, sub) => {
+  if (!OPEN_FOLDERS.has(sub || '')) throw new Error('Unknown folder.');
+  return shell.openPath(ensure(path.join(P.instanceDir(id), sub || '')));
+});
 
 handle('launch', (instanceId) => doLaunch({ instanceId }));
 handle('kill', () => session.kill());
@@ -229,7 +283,7 @@ handle('engine:preview', (id) => {
   const pick = loaders.pickEngine(inst, P.instanceDir(inst.id));
   const boost = inst.boost !== false;
   const mods = pick.engine === 'vulkan' ? ['VulkanMod'] : pick.engine === 'opengl' ? ['Sodium', ...(inst.shaders ? ['Iris'] : [])] : [];
-  if (boost && (pick.engine === 'vulkan' || pick.engine === 'opengl')) mods.push(...loaders.ENGINE_SETS.boost.map((m) => m.name), ...(pick.engine === 'opengl' ? ['ImmediatelyFast'] : []));
+  if (boost && (pick.engine === 'vulkan' || pick.engine === 'opengl')) mods.push(...loaders.ENGINE_SETS.boost.map((m) => m.name), ...(pick.engine === 'opengl' ? loaders.ENGINE_SETS.boostGl.map((m) => m.name) : []));
   return { ...pick, mods, vulkan: loaders.vulkanAvailable(), vulkanFailed: !!inst.vulkanFailed, measured: inst.engineFps || null, mode: inst.engine || 'auto' };
 });
 handle('perf:gpus', async () => (cachedGpus = cachedGpus || await perf.listGpus()));

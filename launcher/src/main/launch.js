@@ -2,7 +2,6 @@
 // Builds the exact java command for any Minecraft version and runs it.
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { P, ensure } = require('./paths');
@@ -99,8 +98,28 @@ class GameSession extends EventEmitter {
   /**
    * opts: { instanceId, account (with accessToken), quickPlay: {server}|{world} }
    */
+  /** True from the moment Play is pressed until the game has exited. */
+  get busy() { return !!this.proc || !!this.preparing; }
+
   async launch(opts, progress = () => {}) {
     if (this.proc) throw new Error('The game is already running.');
+    if (this.preparing) throw new Error('The game is already starting.');
+    this.preparing = true;
+    try {
+      return await this._launch(opts, progress);
+    } catch (e) {
+      // failed before the game ran: undo the machine-level changes made so far
+      if (!this.proc) {
+        if (this.bridge) { this.bridge.stop(); this.bridge = null; }
+        if (this.restorePowerPlan) { await perf.restorePowerPlan(this.restorePowerPlan); this.restorePowerPlan = null; }
+      }
+      throw e;
+    } finally {
+      this.preparing = false;
+    }
+  }
+
+  async _launch(opts, progress) {
     const cfg = config.load();
     const s = cfg.settings;
     const inst = config.instance(opts.instanceId);
@@ -150,7 +169,7 @@ class GameSession extends EventEmitter {
     if (s.gpuRouting) await perf.routeToDedicatedGpu([java.javaExe(runtime.home, false), java.javaExe(runtime.home, true)]);
     if (s.powerBoost) {
       const plan = await perf.getPowerPlan();
-      if (plan && plan.kind !== 'high' && await perf.setPowerPlan('high')) this.restorePowerPlan = plan.guid;
+      if (plan && plan.kind !== 'high' && await perf.setPowerPlan('high')) { this.restorePowerPlan = plan.guid; perf.rememberPowerPlan(plan.guid); }
     }
 
     // 6. Bridge for live reload + stats (Zerow mod only)
@@ -230,6 +249,15 @@ class GameSession extends EventEmitter {
     const env = { ...process.env };
     if (process.platform === 'linux' && this.engine === 'vulkan' && !env.XDG_SESSION_TYPE) env.XDG_SESSION_TYPE = env.WAYLAND_DISPLAY && !env.DISPLAY ? 'wayland' : 'x11';
     this.proc = spawn(exe, argv, { cwd: gameDir, env, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (!this.proc.pid) {
+      // Java could not be started at all (missing, or blocked/quarantined by antivirus): undo and explain
+      const err = await new Promise((r) => this.proc.once('error', r));
+      this.proc = null;
+      if (this.bridge) { this.bridge.stop(); this.bridge = null; }
+      if (this.restorePowerPlan) { await perf.restorePowerPlan(this.restorePowerPlan); this.restorePowerPlan = null; }
+      throw new Error(`Couldn't start Java (${err.code || err.message}). If your antivirus blocked it, allow ZerowClient and press Play again (missing Java files are downloaded again).`);
+    }
+    this.proc.on('error', (e) => this._pushLog(`[ZerowClient] Java process error: ${e.message}`));
     perf.setPriority(this.proc.pid, s.priority);
     if (s.gpuFocus !== false && process.platform === 'win32') {
       const pid = this.proc.pid;
@@ -238,6 +266,7 @@ class GameSession extends EventEmitter {
         : `[ZerowClient] GPU focus not applied: ${r.reason || r.error}`));
     }
     const logFile = fs.createWriteStream(path.join(ensure(P.logs), `game-${inst.id}.log`));
+    logFile.on('error', () => { /* log file locked or disk full: the game keeps running, the in-app log still works */ });
     const parser = new LogParser((line) => { logFile.write(line + '\n'); this._pushLog(line); });
     const onData = (d) => parser.push(d.toString('utf8'));
     this.proc.stdout.on('data', onData);
@@ -249,7 +278,7 @@ class GameSession extends EventEmitter {
       const ms = Date.now() - started;
       config.upsertInstance({ id: inst.id, playtimeMs: (inst.playtimeMs || 0) + ms, lastPlayed: Date.now() });
       if (this.bridge) { this.bridge.stop(); this.bridge = null; }
-      if (this.restorePowerPlan) { await perf.run('powercfg', ['/setactive', this.restorePowerPlan]); this.restorePowerPlan = null; }
+      if (this.restorePowerPlan) { await perf.restorePowerPlan(this.restorePowerPlan); this.restorePowerPlan = null; }
       this.proc = null;
       const relaunch = this.relaunchRequested;
       const userStopped = this.userStopped;

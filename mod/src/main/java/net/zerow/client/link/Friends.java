@@ -266,7 +266,10 @@ public final class Friends {
         return List.copyOf(out);
     }
     private static JsonArray arr(JsonObject m, String k) { return m.has(k) && m.get(k).isJsonArray() ? m.getAsJsonArray(k) : new JsonArray(); }
-    private static String str(JsonObject m, String k) { return m.has(k) && !m.get(k).isJsonNull() ? m.get(k).getAsString() : ""; }
+    /** Text that other players control: Minecraft formatting codes (§) are removed so nothing can pose as a system message. */
+    private static String str(JsonObject m, String k) {
+        return m.has(k) && !m.get(k).isJsonNull() ? m.get(k).getAsString().replace("\u00a7", "") : "";
+    }
     private static boolean bool(JsonObject m, String k) { return m.has(k) && !m.get(k).isJsonNull() && m.get(k).getAsBoolean(); }
     private static String nz(String s, String d) { return s == null || s.isEmpty() ? d : s; }
 }

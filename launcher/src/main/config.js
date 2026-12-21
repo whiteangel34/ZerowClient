@@ -2,7 +2,7 @@
 // Launcher settings and game profiles ("instances"), stored in zerow.json.
 const fs = require('fs');
 const crypto = require('crypto');
-const { P, ensure } = require('./paths');
+const { P, ensure, safeSegment } = require('./paths');
 
 /** Versions the Zerow in-game mod (HUD, pause menu, hot reload, own FPS code) is built for. */
 const ZEROW_MOD_VERSIONS = ['1.21.11'];
@@ -40,7 +40,12 @@ function load() {
   if (cache) return cache;
   ensure(P.root);
   let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(P.config, 'utf8')); } catch { /* first start */ }
+  if (fs.existsSync(P.config)) {
+    try { saved = JSON.parse(fs.readFileSync(P.config, 'utf8')); } catch {
+      // damaged: keep a copy so profiles and playtime can be recovered, then start from defaults
+      try { fs.copyFileSync(P.config, P.config + '.damaged-' + Date.now()); } catch { /* ignore */ }
+    }
+  }
   cache = merge(DEFAULTS, saved);
   return cache;
 }
@@ -48,7 +53,13 @@ function load() {
 function save() {
   const tmp = P.config + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(cache, null, 2));
-  fs.renameSync(tmp, P.config);
+  try {
+    fs.renameSync(tmp, P.config);
+  } catch {
+    // Windows: antivirus or a backup tool can hold the file for a moment - write it directly instead
+    fs.copyFileSync(tmp, P.config);
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  }
 }
 
 function setSettings(patch) { load(); cache.settings = { ...cache.settings, ...patch }; save(); return cache.settings; }
@@ -56,6 +67,7 @@ function setSettings(patch) { load(); cache.settings = { ...cache.settings, ...p
 function upsertInstance(inst) {
   load();
   if (!inst.id) inst.id = 'i-' + crypto.randomBytes(4).toString('hex');
+  else safeSegment(inst.id, 'profile id');
   const i = cache.instances.findIndex((x) => x.id === inst.id);
   const base = { loader: 'vanilla', shaders: false, engine: 'auto', boost: true, preset: 'balanced', options: {}, playtimeMs: 0, lastPlayed: 0 };
   if (i >= 0) cache.instances[i] = { ...cache.instances[i], ...inst };
@@ -72,7 +84,7 @@ function removeInstance(id) {
   save();
 }
 
-function select(id) { load(); cache.selected = id; save(); }
+function select(id) { load(); if (cache.instances.some((x) => x.id === id)) { cache.selected = id; save(); } }
 function instance(id) { return load().instances.find((x) => x.id === id); }
 function zerowModSupported(inst) { return inst.loader === 'fabric' && ZEROW_MOD_VERSIONS.includes(inst.version); }
 

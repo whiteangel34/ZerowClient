@@ -58,6 +58,7 @@ async function ensureRuntime(version, progress = () => {}) {
   const execs = [];
   for (const [rel, f] of Object.entries(manifest.files)) {
     const dest = path.join(root, rel);
+    if (path.relative(root, dest).startsWith('..') || path.isAbsolute(path.relative(root, dest))) continue; // stay inside the runtime folder
     if (f.type === 'directory') ensure(dest);
     else if (f.type === 'link') links.push([dest, f.target]);
     else if (f.type === 'file') {

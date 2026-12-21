@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const { P, ensure } = require('./paths');
+const { P, ensure, safeSegment } = require('./paths');
 const loaders = require('./loaders');
 
 const KINDS = {
@@ -15,7 +15,10 @@ const KINDS = {
 
 const pending = new Map(); // instanceId -> [{op, file, to}]
 
-function kindDir(instanceId, kind) { return ensure(path.join(P.instanceDir(instanceId), KINDS[kind].dir)); }
+function kindDir(instanceId, kind) {
+  if (!Object.prototype.hasOwnProperty.call(KINDS, kind)) throw new Error('Unknown content type.');
+  return ensure(path.join(P.instanceDir(instanceId), KINDS[kind].dir));
+}
 
 function guessKind(file) {
   const ext = path.extname(file).toLowerCase();
@@ -107,14 +110,14 @@ function queueOrRun(instanceId, running, kind, job, fn) {
 
 function setEnabled(instanceId, kind, file, enabled, running) {
   const dir = kindDir(instanceId, kind);
-  const from = path.join(dir, file);
+  const from = path.join(dir, safeSegment(file, 'file name'));
   const to = enabled ? from.replace(/\.disabled$/, '') : (from.endsWith('.disabled') ? from : from + '.disabled');
   if (from === to) return { queued: false };
   return queueOrRun(instanceId, running, kind, { op: enabled ? 'enable' : 'disable', file, from, to }, () => fs.renameSync(from, to));
 }
 
 function remove(instanceId, kind, file, running) {
-  const full = path.join(kindDir(instanceId, kind), file);
+  const full = path.join(kindDir(instanceId, kind), safeSegment(file, 'file name'));
   return queueOrRun(instanceId, running, kind, { op: 'delete', file, from: full }, () => fs.rmSync(full, { recursive: true, force: true }));
 }
 

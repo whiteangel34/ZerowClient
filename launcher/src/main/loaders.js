@@ -15,6 +15,26 @@ async function fabricGameVersions() {
 }
 
 async function installFabric(gameVersion) {
+  try {
+    return await installFabricOnline(gameVersion);
+  } catch (e) {
+    // offline: play with the Fabric profile installed last time
+    const local = installedFabric(gameVersion);
+    if (local) return local;
+    throw e;
+  }
+}
+
+function installedFabric(gameVersion) {
+  let names = [];
+  try { names = fs.readdirSync(P.versions); } catch { return null; }
+  const mine = names.filter((n) => n.startsWith('fabric-loader-') && n.endsWith('-' + gameVersion) && fs.existsSync(P.versionJson(n)));
+  if (!mine.length) return null;
+  mine.sort((a, b) => fs.statSync(P.versionJson(b)).mtimeMs - fs.statSync(P.versionJson(a)).mtimeMs);
+  return mine[0];
+}
+
+async function installFabricOnline(gameVersion) {
   const loaders = await net.getJson(`${FABRIC_META}/versions/loader/${encodeURIComponent(gameVersion)}`, { cacheFor: 60 * 60 * 1000 });
   if (!loaders.length) throw new Error(`Fabric does not support Minecraft ${gameVersion}.`);
   const pick = (loaders.find((l) => l.loader.stable) || loaders[0]).loader.version;

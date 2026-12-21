@@ -171,6 +171,7 @@ class MediaWatcher extends EventEmitter {
 
   start() {
     if (process.platform !== 'win32' || this.proc) return;
+    this.stopped = false;
     const encoded = Buffer.from(SCRIPT, 'utf16le').toString('base64');
     this.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true });
     let buf = '';
@@ -184,7 +185,23 @@ class MediaWatcher extends EventEmitter {
         try { this._update(JSON.parse(line)); } catch { /* skip */ }
       }
     });
-    this.proc.on('exit', () => { this.proc = null; });
+    this.proc.stdin.on('error', () => { /* helper died while we wrote to it */ });
+    this.proc.on('error', () => { /* powershell.exe missing or blocked: handled by 'exit'/restart below */ });
+    const proc = this.proc;
+    const startedAt = Date.now();
+    let closed = false;
+    proc.on('close', () => {
+      if (closed) return;
+      closed = true;
+      if (this.proc === proc) this.proc = null;
+      if (this.stopped) return;
+      // crashed or blocked: try again, waiting longer each time it dies quickly (max 5 min)
+      this.failures = Date.now() - startedAt < 60000 ? (this.failures || 0) + 1 : 0;
+      const wait = Math.min(300000, 2000 * 2 ** Math.min(this.failures, 8));
+      clearTimeout(this.restartTimer);
+      this.restartTimer = setTimeout(() => this.start(), wait);
+    });
+    if (!proc.pid) proc.emit('close');
   }
 
   _update(m) {
@@ -212,7 +229,12 @@ class MediaWatcher extends EventEmitter {
     return true;
   }
 
-  stop() { if (this.proc) this.proc.kill(); this.proc = null; }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.restartTimer);
+    if (this.proc) this.proc.kill();
+    this.proc = null;
+  }
 }
 
 module.exports = { MediaWatcher, SCRIPT, sourceOf };

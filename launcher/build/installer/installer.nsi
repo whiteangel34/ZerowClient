@@ -73,6 +73,7 @@ Var ZwDeskLabel
 
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirPre
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DirShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirLeave
 !define MUI_PAGE_HEADER_TEXT "$(ZW_DirHead)"
 !define MUI_PAGE_HEADER_SUBTEXT "$(ZW_DirSub)"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(ZW_DirTop)"
@@ -323,6 +324,17 @@ Function DirPre
   ${EndIf}
 FunctionEnd
 
+; ZerowClient always gets a folder of its own: picking e.g. Desktop installs to Desktop\ZerowClient,
+; so uninstalling can never delete files that are not ours.
+Function DirLeave
+  Push $0
+  ${GetFileName} "$INSTDIR" $0
+  ${If} $0 != "${APP}"
+    StrCpy $INSTDIR "$INSTDIR\${APP}"
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
 Function DirShow
   Call ZwFrame
   FindWindow $R8 "#32770" "" $HWNDPARENT
@@ -476,7 +488,17 @@ Section "Uninstall"
   nsExec::Exec 'taskkill /IM "${APP}.exe" /F'
   Pop $0
   ; the app only - your worlds, profiles and settings in %APPDATA%\.zerow stay
-  RMDir /r "$INSTDIR"
+  ; only ever remove a folder that really is ZerowClient's (named after it and holding its exe)
+  Push $0
+  ${GetFileName} "$INSTDIR" $0
+  ${If} $0 == "${APP}"
+  ${AndIf} ${FileExists} "$INSTDIR\${APP}.exe"
+    RMDir /r "$INSTDIR"
+  ${Else}
+    Delete "$INSTDIR\Uninstall ${APP}.exe"
+    RMDir "$INSTDIR"
+  ${EndIf}
+  Pop $0
   Delete "$DESKTOP\${APP}.lnk"
   RMDir /r "$SMPROGRAMS\${APP}"
   DeleteRegKey HKCU "${UNINST}"

@@ -115,6 +115,13 @@ const RULES = [
     fixes: ['Remove OptiFine. Zerow already does the FPS work, and shader packs run through Shader support.'],
     actions: c.mods.filter((m) => /optifine|optifabric/i.test(m.file)).map((m) => ({ type: 'disableFile', file: m.file, label: `Disable ${m.file}` })),
   },
+  // Minecraft 26.x picks Vulkan or OpenGL itself and stops when neither starts
+  (c) => /BackendCreationException|Failed to create backend (?:Vulkan|OpenGL)/.test(c.all) && {
+    id: 'backend', severity: 'high', title: 'Minecraft could not start its graphics',
+    cause: 'This Minecraft version tries Vulkan and then OpenGL, and your graphics driver accepted neither. Usually an old or missing driver, or Java starting on a GPU without a working driver.',
+    fixes: ['Install the newest driver from NVIDIA, AMD or Intel (not Windows Update), then restart the PC.', 'Keep "Route to dedicated GPU" on (Performance).'],
+    actions: [{ type: 'gpuRoute', label: 'Route Java to the dedicated GPU' }],
+  },
   (c) => /VK_ERROR_\w+|vkCreateInstance|vkCreateDevice|Failed to find GPUs with Vulkan support|No suitable Vulkan|Vulkan (?:is )?not supported|org\.lwjgl\.vulkan|net\.vulkanmod\.vulkan\.\w+(?:Exception|Error)/.test(c.all) && {
     id: 'vulkan', severity: 'high', title: 'The Vulkan engine could not start',
     cause: 'VulkanMod needs a graphics card and driver with Vulkan 1.2. Your driver refused it, or the game started on a GPU without Vulkan.',
@@ -251,9 +258,11 @@ const ACTIONS = ['ramPlus', 'ramAuto', 'disableMod', 'disableFile', 'disableShad
 
 function scrub(text) {
   return String(text || '')
-    .replace(/(--accessToken\s+)\S+/g, '$1<hidden>')
+    .replace(/(--accessToken\s+|--session\s+)\S+/g, '$1<hidden>')
     .replace(/eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '<token>')
     .replace(/(C:\\Users\\)[^\\\s]+/gi, '$1<user>')
+    .replace(/([A-Z]:\/Users\/)[^/\s]+/gi, '$1<user>')                    // Java also prints C:/Users/<name>/...
+    .replace(/token:[\w.-]{20,}(:[0-9a-f]{32})?/g, 'token:<hidden>')
     .replace(/(\/home\/|\/Users\/)[^/\s]+/g, '$1<user>');
 }
 

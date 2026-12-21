@@ -14,11 +14,21 @@ if (process.versions.electron) { try { safeStorage = require('electron').safeSto
 
 function load() {
   if (!fs.existsSync(P.accounts)) return { active: null, list: [] };
-  try {
-    const raw = fs.readFileSync(P.accounts);
-    const txt = safeStorage && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString('utf8');
-    return JSON.parse(txt);
-  } catch { return { active: null, list: [] }; }
+  let raw;
+  try { raw = fs.readFileSync(P.accounts); } catch { return { active: null, list: [] }; }
+  // encrypted (normal), or plain JSON written while Windows encryption was not available
+  const tries = [];
+  if (safeStorage && safeStorage.isEncryptionAvailable()) tries.push(() => safeStorage.decryptString(raw));
+  tries.push(() => raw.toString('utf8'));
+  for (const t of tries) {
+    try {
+      const store = JSON.parse(t());
+      if (store && Array.isArray(store.list)) return store;
+    } catch { /* next */ }
+  }
+  // unreadable: keep a copy instead of overwriting it with an empty list on the next save
+  try { fs.copyFileSync(P.accounts, P.accounts + '.unreadable-' + Date.now()); } catch { /* ignore */ }
+  return { active: null, list: [] };
 }
 function save(store) {
   const txt = JSON.stringify(store);
@@ -130,7 +140,11 @@ async function activeSession(clientId) {
   if (!acc) return null;
   if (acc.type === 'msa' && (!acc.expires || acc.expires - Date.now() < 10 * 60 * 1000)) {
     const r = await postForm(`${MS}/token`, { grant_type: 'refresh_token', client_id: clientId, refresh_token: acc.refreshToken, scope: SCOPE });
-    if (r.status !== 200) throw new Error('Your Microsoft login expired. Please sign in again.');
+    if (r.status !== 200) {
+      const gone = r.json && (r.json.error === 'invalid_grant' || r.json.error === 'interaction_required');
+      throw new Error(gone ? 'Your Microsoft login expired. Please sign in again.'
+        : `Couldn't reach Microsoft to refresh your login (${r.status}). Check your internet and try again.`);
+    }
     const fresh = await minecraftFromMs(r.json.access_token);
     Object.assign(acc, fresh, { refreshToken: r.json.refresh_token || acc.refreshToken });
     save(store);

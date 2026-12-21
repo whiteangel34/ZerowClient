@@ -92,6 +92,15 @@ public final class Bridge {
 
     /** Runs on the render thread. */
     private static void handle(JsonObject m) {
+        try {
+            dispatch(m);
+        } catch (RuntimeException e) {
+            // a malformed message must never reach Minecraft's render loop
+            ZerowMod.LOG.warn("Ignored bridge message {}: {}", m.has("type") ? m.get("type") : "?", e.toString());
+        }
+    }
+
+    private static void dispatch(JsonObject m) {
         String type = m.has("type") ? m.get("type").getAsString() : "";
         switch (type) {
             case "config" -> ZerowConfig.INSTANCE.apply(m.getAsJsonObject("settings"));

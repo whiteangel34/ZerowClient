@@ -245,6 +245,10 @@ public final class PauseMenu {
     private Row slider(String l, int min, int max, int step, int v, java.util.function.IntFunction<String> f, java.util.function.IntConsumer set) {
         return new Row(26, (x, y, w) -> add(new ZSlider(x, y, w, l, min, max, step, v, f, set)));
     }
+    /** Zerow setting slider: applies while dragging, saves (and tells the launcher) once on release. */
+    private Row slider(String l, int min, int max, int step, int v, java.util.function.IntFunction<String> f, java.util.function.IntConsumer set, Runnable save) {
+        return new Row(26, (x, y, w) -> add(new ZSlider(x, y, w, l, min, max, step, v, f, set).commitOnRelease(x2 -> save.run())));
+    }
     private Row toggle(String l, java.util.function.BooleanSupplier get, java.util.function.Consumer<Boolean> set) {
         return new Row(19, (x, y, w) -> add(new ZToggle(x, y, w, l, null, get, set)));
     }
@@ -308,13 +312,13 @@ public final class PauseMenu {
         r.add(header("ZEROW ENGINE"));
         r.add(toggle("Occlusion culling", () -> z.occlusionCulling, v -> { z.occlusionCulling = v; z.save(); }));
         r.add(toggle("Fastest server route", () -> z.fastRoute, v -> { z.fastRoute = v; z.save(); }));
+        r.add(slider("Entity distance", 16, 128, 8, z.entityDistance, v -> v + " m", v -> { z.entityDistance = v; }, z::save));
+        r.add(slider("Chests & signs", 16, 128, 8, z.blockEntityDistance, v -> v + " m", v -> { z.blockEntityDistance = v; }, z::save));
+        r.add(slider("Particle limit", 500, 10000, 500, z.particleLimit, String::valueOf, v -> { z.particleLimit = v; }, z::save));
         r.add(header("SMOOTHNESS"));
         r.add(toggle("Precise frame pacing", () -> z.framePacing, v -> { z.framePacing = v; z.save(); }));
-        r.add(toggle("Menus at monitor refresh rate", () -> z.smoothMenus, v -> { z.smoothMenus = v; z.save(); }));
+        r.add(toggle("Menus at refresh rate", () -> z.smoothMenus, v -> { z.smoothMenus = v; z.save(); }));
         r.add(toggle("Smooth scrolling", () -> z.smoothScroll, v -> { z.smoothScroll = v; z.save(); }));
-        r.add(slider("Entity distance", 16, 128, 8, z.entityDistance, v -> v + " m", v -> { z.entityDistance = v; z.save(); }));
-        r.add(slider("Chests & signs", 16, 128, 8, z.blockEntityDistance, v -> v + " m", v -> { z.blockEntityDistance = v; z.save(); }));
-        r.add(slider("Particle limit", 500, 10000, 500, z.particleLimit, String::valueOf, v -> { z.particleLimit = v; z.save(); }));
         return r;
     }
 
@@ -383,7 +387,7 @@ public final class PauseMenu {
         r.add(toggle("Clock", () -> z.clockWidget, v -> { z.clockWidget = v; z.save(); }));
         r.add(toggle("Profile head", () -> z.profileWidget, v -> { z.profileWidget = v; z.save(); }));
         r.add(toggle("24-hour clock", () -> z.clock24h, v -> { z.clock24h = v; z.save(); }));
-        r.add(toggle("Animated Zerow background", () -> z.titleBackground, v -> { z.titleBackground = v; z.save(); }));
+        r.add(toggle("Animated background", () -> z.titleBackground, v -> { z.titleBackground = v; z.save(); }));
         r.add(header("EFFECTS"));
         r.add(toggle("Frosted glass", () -> z.fxGlass, v -> { z.fxGlass = v; z.save(); }));
         r.add(toggle("Zerow menu blur", () -> z.fxBlur, v -> { z.fxBlur = v; z.save(); }));
@@ -391,7 +395,7 @@ public final class PauseMenu {
         r.add(toggle("Holographic heads", () -> z.fxHolo, v -> { z.fxHolo = v; z.save(); }));
         r.add(toggle("Zerow style for all menus", () -> z.vanillaSkin, v -> { z.vanillaSkin = v; z.save(); }));
         r.add(header("BACKGROUND"));
-        r.add(slider("FPS when tabbed out", 0, 60, 5, z.unfocusedFps, v -> v == 0 ? "off" : String.valueOf(v), v -> { z.unfocusedFps = v; z.save(); }));
+        r.add(slider("FPS when tabbed out", 0, 60, 5, z.unfocusedFps, v -> v == 0 ? "off" : String.valueOf(v), v -> { z.unfocusedFps = v; }, z::save));
         if (Bridge.connected()) {
             r.add(header("LAUNCHER"));
             r.add(button("Open AI Doctor", Icons.SHIELD, ZButton.Style.GHOST, b -> openLauncher("doctor")));

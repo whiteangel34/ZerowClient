@@ -54,28 +54,30 @@ function serverIdFor(nonceA, nonceB, fpA, fpB) {
 
 // ------------------------------------------------------------------ Mojang (production)
 const SESSION = 'https://sessionserver.mojang.com/session/minecraft';
+const T = () => AbortSignal.timeout(10000);   // never let a stalled Mojang request hang a friend action
 const mojang = {
   async join(account, serverId) {
     const r = await fetch(`${SESSION}/join`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal: T(), method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accessToken: account.accessToken, selectedProfile: dashless(account.uuid), serverId }),
     });
     if (r.status !== 204 && r.status !== 200) throw new Error(`Mojang refused the login check (${r.status})`);
   },
   async hasJoined(name, serverId) {
-    const r = await fetch(`${SESSION}/hasJoined?username=${encodeURIComponent(name)}&serverId=${encodeURIComponent(serverId)}`);
+    const r = await fetch(`${SESSION}/hasJoined?username=${encodeURIComponent(name)}&serverId=${encodeURIComponent(serverId)}`, { signal: T() });
     if (r.status !== 200) return null;
     const j = await r.json();
     return { uuid: dashless(j.id), name: j.name };
   },
   async lookup(name) {
-    const r = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`);
-    if (r.status !== 200) return null;
+    const r = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`, { signal: T() });
+    if (r.status === 404 || r.status === 204) return null;   // no such account
+    if (r.status !== 200) throw new Error(`Mojang's name lookup is busy right now (${r.status}). Try again in a minute.`);
     const j = await r.json();
     return { uuid: dashless(j.id), name: j.name };
   },
   async skin(uuid) {
-    const r = await fetch(`${SESSION}/profile/${dashless(uuid)}`);
+    const r = await fetch(`${SESSION}/profile/${dashless(uuid)}`, { signal: T() });
     if (r.status !== 200) return null;
     const j = await r.json();
     const tex = (j.properties || []).find((p) => p.name === 'textures');
@@ -239,7 +241,7 @@ class Social extends EventEmitter {
       case 'friend-req':
         if (friend) { this.transport.send(connId, { t: 'friend-accept' }); break; }
         if (this.store.data.outgoing[u]) { this._makeFriends(u, c.name); this.transport.send(connId, { t: 'friend-accept' }); break; }
-        if (!this.store.data.incoming[u]) {
+        if (!this.store.data.incoming[u] && Object.keys(this.store.data.incoming).length < 200) {
           this.store.data.incoming[u] = { uuid: u, name: c.name, at: Date.now() };
           this.store.save();
           this._notify({ kind: 'request', uuid: u, name: c.name, text: `${c.name} wants to be your friend` });
@@ -261,16 +263,17 @@ class Social extends EventEmitter {
       case 'msg': {
         if (!friend || typeof m.text !== 'string' || !m.id) break;
         const text = m.text.slice(0, 500);
+        const id = String(m.id).slice(0, 40);
         const log = this._chat(u);
-        if (!log.some((x) => x.id === m.id)) {
-          log.push({ id: String(m.id).slice(0, 40), from: u, text, at: Date.now() });
+        if (!log.some((x) => x.id === id)) {
+          log.push({ id, from: u, text, at: Date.now() });
           this._trimChat(u);
           this.unread.set(u, (this.unread.get(u) || 0) + 1);
           this.store.save();
           this._notify({ kind: 'msg', uuid: u, name: c.name, text });
           this.emit('chat', u);
         }
-        this.transport.send(connId, { t: 'ack', id: m.id });
+        this.transport.send(connId, { t: 'ack', id });
         this._changed();
         break;
       }
@@ -281,18 +284,19 @@ class Social extends EventEmitter {
       }
       case 'invite':
         if (!friend) break;
-        this.invites.set(u, { uuid: u, name: c.name, world: String(m.world || 'their world').slice(0, 80), version: String(m.version || ''), at: Date.now() });
+        this.invites.set(u, { uuid: u, name: c.name, world: String(m.world || 'their world').slice(0, 80), version: String(m.version || '').slice(0, 24), at: Date.now() });
         this._notify({ kind: 'invite', uuid: u, name: c.name, text: `${c.name} invited you to ${m.world ? `"${String(m.world).slice(0, 80)}"` : 'their world'}` });
         this._changed();
         break;
       case 'join-req':
-        if (friend) await this._onJoinRequest(c, m);
+        // only the request id comes from the network; "answered" is set by this player's own Allow/Deny click
+        if (friend && typeof m.rid === 'string') await this._onJoinRequest(c, { rid: m.rid.slice(0, 24) });
         break;
       case 'join-ok': case 'join-no': {
         const p = this.pendingJoins.get(m.rid);
-        if (!p) break;
+        if (!p || p.uuid !== u) break;              // a reply only counts from the friend that was asked
         clearTimeout(p.timer); this.pendingJoins.delete(m.rid);
-        m.t === 'join-ok' ? p.resolve(m) : p.reject(new Error(m.reason || `${c.name} declined`));
+        m.t === 'join-ok' ? p.resolve(m) : p.reject(new Error(typeof m.reason === 'string' && m.reason ? m.reason.slice(0, 160) : `${c.name} declined`));
         break;
       }
       default: break;
@@ -520,14 +524,14 @@ class Social extends EventEmitter {
     const r = rid();
     const ok = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pendingJoins.delete(r); reject(new Error(`${this._name(u)} did not answer.`)); }, JOIN_REQ_TTL + 5000);
-      this.pendingJoins.set(r, { resolve, reject, timer });
+      this.pendingJoins.set(r, { uuid: u, resolve, reject, timer });
       this.transport.send(cid, { t: 'join-req', rid: r });
       this._notify({ kind: 'info', uuid: u, name: this._name(u), text: `Asking ${this._name(u)} to join...`, quiet: true });
     });
     this.invites.delete(u);
     const port = await this._openGuestTunnel(u, String(ok.token));
     this._changed();
-    return { port, version: String(ok.version || ''), world: String(ok.world || ''), name: this._name(u) };
+    return { port, version: String(ok.version || '').slice(0, 24), world: String(ok.world || '').slice(0, 80), name: this._name(u) };
   }
 
   // ---------------------------------------------------------------- hosting

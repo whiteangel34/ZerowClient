@@ -3,6 +3,7 @@ package net.zerow.client;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import net.zerow.client.link.Bridge;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.Reader;
@@ -29,8 +30,8 @@ public final class ZerowConfig {
     public boolean fxGlass = true;     // frosted glass panels over a GPU blur of the scene
     public boolean fxBlur = true;      // Zerow's blur instead of Minecraft's menu blur (all menus)
     public boolean fxBloom = true;     // glow on bright UI in Zerow screens
-    public boolean fxHolo = true;
-    public boolean vanillaSkin = true; // Zerow look for Minecraft's own menus      // holographic 3D heads
+    public boolean fxHolo = true;      // holographic 3D heads
+    public boolean vanillaSkin = true; // Zerow look for Minecraft's own menus
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("zerow.json");
@@ -45,7 +46,16 @@ public final class ZerowConfig {
         return new ZerowConfig();
     }
 
+    /** Saves a change made in game and tells the launcher, so its copy does not undo it on the next start. */
     public void save() {
+        write();
+        JsonObject m = new JsonObject();
+        m.addProperty("type", "settings");
+        m.add("settings", GSON.toJsonTree(this));
+        Bridge.send(m);
+    }
+
+    private void write() {
         try {
             Files.createDirectories(FILE.getParent());
             try (Writer w = Files.newBufferedWriter(FILE)) { GSON.toJson(this, w); }
@@ -76,7 +86,7 @@ public final class ZerowConfig {
         if (s.has("fxHolo")) fxHolo = s.get("fxHolo").getAsBoolean();
         if (s.has("vanillaSkin")) vanillaSkin = s.get("vanillaSkin").getAsBoolean();
         clamp();
-        save();
+        write(); // from the launcher: no echo back
     }
 
     private ZerowConfig clamp() {

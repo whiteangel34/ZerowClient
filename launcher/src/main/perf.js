@@ -61,6 +61,20 @@ async function getPowerPlan() {
   const kind = Object.entries(POWER_PLANS).find(([, g]) => g === guid);
   return { guid, name: m[2], kind: kind ? kind[0] : 'custom' };
 }
+/**
+ * The plan to go back to after playing is also written to disk, so it is restored even if the
+ * launcher was closed (or crashed) while the game ran - otherwise Windows would stay on High performance.
+ */
+function powerMarker() { return path.join(require('./paths').P.root, 'restore-power-plan.txt'); }
+function rememberPowerPlan(guid) { try { if (guid) fs.writeFileSync(powerMarker(), guid); else fs.rmSync(powerMarker(), { force: true }); } catch { /* ignore */ } }
+async function restorePowerPlan(guid) {
+  let g = guid;
+  if (!g) { try { g = fs.readFileSync(powerMarker(), 'utf8').trim(); } catch { return false; } }
+  if (!/^[0-9a-f-]{36}$/i.test(g)) { rememberPowerPlan(null); return false; }
+  const ok = process.platform === 'win32' ? (await run('powercfg', ['/setactive', g])).ok : true;
+  rememberPowerPlan(null);
+  return ok;
+}
 async function setPowerPlan(kind) {
   if (process.platform !== 'win32' || !POWER_PLANS[kind]) return false;
   return (await run('powercfg', ['/setactive', POWER_PLANS[kind]])).ok;
@@ -231,8 +245,31 @@ function applyOptions(gameDir, s) {
   fs.writeFileSync(file, [...o.entries()].map(([k, v]) => `${k}:${v}`).join('\n') + '\n');
 }
 
+/**
+ * The reverse of applyOptions: the values the player left in options.txt, in the profile's format,
+ * so changes made in game (pause menu or Minecraft's own Options) survive the next launch.
+ */
+function optionsFromFile(gameDir) {
+  const o = readOptions(path.join(gameDir, 'options.txt'));
+  const out = {};
+  const num = (k) => { const v = Number(String(o.get(k)).replace(/"/g, '')); return Number.isFinite(v) ? v : null; };
+  const bool = (k) => (o.get(k) === 'true' ? true : o.get(k) === 'false' ? false : null);
+  for (const k of ['renderDistance', 'simulationDistance', 'maxFps', 'biomeBlendRadius', 'particles', 'entityDistanceScaling']) {
+    if (o.has(k) && num(k) != null) out[k] = num(k);
+  }
+  for (const k of ['enableVsync', 'entityShadows']) if (bool(k) != null) out[k] = bool(k);
+  if (o.has('ao')) { const b = bool('ao'); out.ao = b != null ? b : num('ao') > 0; }
+  if (o.has('fov') && num('fov') != null) out.fov = Math.round(70 + 40 * num('fov'));
+  if (o.has('renderClouds')) {
+    const v = String(o.get('renderClouds')).replace(/"/g, '');
+    out.clouds = v === 'false' ? 'off' : v === 'fast' ? 'fast' : 'fancy';
+  }
+  return out;
+}
+
 module.exports = {
-  routeToDedicatedGpu, listGpus, isIntegratedName, getPowerPlan, setPowerPlan, setPriority,
+  optionsFromFile,
+  routeToDedicatedGpu, listGpus, isIntegratedName, getPowerPlan, setPowerPlan, setPriority, rememberPowerPlan, restorePowerPlan,
   recommendRam, jvmFlags, PRESETS, applyOptions, readOptions, run,
   focusGame, focusScript, FOCUS_CS, stepBack,
 };

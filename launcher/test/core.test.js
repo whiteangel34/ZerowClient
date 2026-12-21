@@ -318,3 +318,55 @@ test('MoreCulling is in the OpenGL boost set only', () => {
   assert.ok(ENGINE_SETS.boostGl.some((m) => m.slug === 'moreculling'));
   assert.ok(!ENGINE_SETS.boost.some((m) => m.slug === 'moreculling'));
 });
+
+// ---------------------------------------------------------------- bug hunt regressions
+test('file and profile names cannot escape their folder', () => {
+  const { safeSegment, P } = require('../src/main/paths');
+  for (const bad of ['', '.', '..', '../x', 'a/b', 'a\\b', 'x\0y']) assert.throws(() => safeSegment(bad));
+  assert.equal(safeSegment('sodium 0.8.jar'), 'sodium 0.8.jar');
+  assert.throws(() => P.instanceDir('../..'));
+  const content = require('../src/main/content');
+  assert.throws(() => content.remove('zerow-main', 'mods', '', false), /Invalid file name/);
+  assert.throws(() => content.remove('zerow-main', 'mods', '..', false), /Invalid file name/);
+  assert.throws(() => content.setEnabled('zerow-main', 'mods', '../../zerow.json', false, false), /Invalid file name/);
+  assert.throws(() => content.list('zerow-main', 'constructor'), /Unknown content type/);
+});
+
+test('downloads: duplicates are fetched once, stalls and dead servers time out', async () => {
+  const net = require('../src/main/net');
+  const http = require('http');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  let hits = 0;
+  const srv = http.createServer((q, r) => { if (q.url === '/hang') return; hits++; r.end(Buffer.alloc(100, 7)); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-'));
+  try {
+    const dest = path.join(dir, 'a.bin');
+    await net.downloadAll([{ url: base + '/a', dest, size: 100 }, { url: base + '/a', dest, size: 100 }], null, 2);
+    assert.equal(hits, 1);
+    const t0 = Date.now();
+    await assert.rejects(net.fetchRetry(base + '/hang', { timeoutMs: 300 }, 1), /timed out/);
+    assert.ok(Date.now() - t0 < 3000);
+  } finally { srv.close(); }
+});
+
+test('AI Doctor: Minecraft 26.x graphics failure and private data in logs', () => {
+  const doctor = require('../src/main/doctor');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-'));
+  const r = doctor.analyzeCrash({ gameDir: dir, exitCode: 1, log: ['Failed to create backend Vulkan', 'com.mojang.renderpearl.api.device.BackendCreationException: No Vulkan capable devices'] });
+  assert.deepEqual(r.findings.map((f) => f.id), ['backend']);
+  const s = doctor.scrub('file:/C:/Users/Leon/x C:\\Users\\Leon\\y --accessToken abc --session token:abcdefghijklmnopqrstuvwxyz');
+  assert.ok(!/Leon|abcdefghij/.test(s), s);
+});
+
+test('options changed in game are read back exactly as the profile stores them', () => {
+  const perf = require('../src/main/perf');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opt-'));
+  fs.writeFileSync(path.join(dir, 'options.txt'), 'renderClouds:"true"\nao:true\nfov:0.0\n');
+  const s = { renderDistance: 16, simulationDistance: 10, maxFps: 144, enableVsync: true, fov: 95, entityShadows: false, biomeBlendRadius: 0, particles: 2, ao: false, clouds: 'off' };
+  perf.applyOptions(dir, s);
+  assert.deepEqual(perf.optionsFromFile(dir), { ...s });
+});

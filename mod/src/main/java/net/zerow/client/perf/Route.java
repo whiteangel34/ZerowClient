@@ -21,8 +21,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Fastest route to a server. Many servers answer on more than one address: IPv4 and IPv6, several
  * IPs, or regional entry points behind one name. Minecraft simply takes the first address DNS gives
- * it; ZerowClient opens a TCP connection to each one in parallel (twice, keeping the best time) and
- * connects through whichever answered fastest. That is the only routing a game client can choose:
+ * it; ZerowClient opens one TCP connection to each in parallel and connects through whichever answered
+ * fastest. It waits only for the first answer plus a short grace for close competitors, so an address
+ * that never answers (blackholed IPv6, say) cannot slow down joining. That is the only routing a game client can choose:
  * the path between providers on the internet is decided by the providers, not by the PC.
  *
  * Results are kept for 10 minutes, so the server list and reconnects do not measure again.
@@ -32,6 +33,8 @@ public final class Route {
 
     private static final long KEEP_MS = 10 * 60_000L;
     private static final int TIMEOUT_MS = 900;
+    /** After the first answer, how long slower addresses still get to beat it. */
+    private static final long GRACE_MS = 120;
     private static final int MAX_CANDIDATES = 8;
 
     private record Choice(InetAddress address, long micros, long firstMicros, long at) {}
@@ -68,13 +71,25 @@ public final class Route {
         if (candidates.size() < 2) return null;
 
         List<CompletableFuture<Long>> probes = new ArrayList<>();
-        for (InetAddress a : candidates) probes.add(CompletableFuture.supplyAsync(() -> probe(a, port), POOL));
+        CompletableFuture<Void> firstAnswer = new CompletableFuture<>();
+        for (InetAddress a : candidates) {
+            CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> probe(a, port), POOL);
+            f.thenAccept(us -> { if (us != Long.MAX_VALUE) firstAnswer.complete(null); });
+            probes.add(f);
+        }
+        CompletableFuture.allOf(probes.toArray(CompletableFuture[]::new)).whenComplete((v, t) -> firstAnswer.complete(null));
+        try {
+            firstAnswer.get(TIMEOUT_MS + 200L, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            return null; // nothing answered in time: Minecraft's own choice
+        }
+        long graceEnd = System.nanoTime() + GRACE_MS * 1_000_000L;
         InetAddress best = null;
         long bestMicros = Long.MAX_VALUE, firstMicros = Long.MAX_VALUE;
         for (int i = 0; i < candidates.size(); i++) {
             long us;
             try {
-                us = probes.get(i).get(TIMEOUT_MS * 2L + 200, TimeUnit.MILLISECONDS);
+                us = probes.get(i).get(Math.max(0, graceEnd - System.nanoTime()), TimeUnit.NANOSECONDS);
             } catch (Exception e) {
                 us = Long.MAX_VALUE;
             }
@@ -92,20 +107,16 @@ public final class Route {
         return best;
     }
 
-    /** TCP connect time in microseconds, best of two; Long.MAX_VALUE when the address does not answer. */
+    /** TCP connect time in microseconds; Long.MAX_VALUE when the address does not answer. */
     private static long probe(InetAddress address, int port) {
-        long best = Long.MAX_VALUE;
-        for (int i = 0; i < 2; i++) {
-            try (Socket s = new Socket()) {
-                s.setTcpNoDelay(true);
-                long t0 = System.nanoTime();
-                s.connect(new InetSocketAddress(address, port), TIMEOUT_MS);
-                best = Math.min(best, (System.nanoTime() - t0) / 1000);
-            } catch (IOException e) {
-                return best;
-            }
+        try (Socket s = new Socket()) {
+            s.setTcpNoDelay(true);
+            long t0 = System.nanoTime();
+            s.connect(new InetSocketAddress(address, port), TIMEOUT_MS);
+            return (System.nanoTime() - t0) / 1000;
+        } catch (IOException e) {
+            return Long.MAX_VALUE;
         }
-        return best;
     }
 
     private static boolean isLiteral(String host) {

@@ -186,6 +186,8 @@ function drawGraph() {
 }
 Z.on('toast', (t) => toast(t.text, t.kind, t.action || null));
 Z.on('navigate', (p) => go(p));
+// a setting changed in the game's pause menu: show it here too
+Z.on('settings-changed', async () => { S.state = await call('state'); renderSettings(); });
 Z.on('crash', (r) => { S.crash = r; $('#crashBadge').hidden = false; renderCrash(r); go('doctor'); toast('The game crashed. The AI Doctor checked why.', 'error'); });
 
 // media card in the sidebar
@@ -248,6 +250,7 @@ function closeModal() {
   m._zt = setTimeout(() => { m.hidden = true; m.classList.remove('zclosing'); }, 220);
 }
 $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
 
 // ---------------------------------------------------------------- versions
 async function loadVersions(silent) {
@@ -554,7 +557,7 @@ function renderSettings() {
   $('#keyState').textContent = s.hasAiKey ? 'saved' : 'not set';
 }
 $('#saveKey').addEventListener('click', async () => { await call('ai:setKey', $('#aiKey').value.trim()); $('#aiKey').value = ''; S.state = await call('state'); renderSettings(); toast('Saved.', 'ok'); });
-$('#openData').addEventListener('click', () => call('instance:openFolder', sel().id, '..'));
+$('#openData').addEventListener('click', () => call('data:openFolder'));
 $('#offlineBtn').addEventListener('click', () => {
   modal(`<h3>Offline account</h3><p class="note">Works in singleplayer and on servers with online-mode off.</p>
     <div class="row"><label>Name</label><input class="field" id="offName" maxlength="16" placeholder="Steve"></div>

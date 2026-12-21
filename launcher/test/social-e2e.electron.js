@@ -112,6 +112,15 @@ app.whenReady().then(async () => {
     if (hostTunnels !== 0) throw new Error('forged tunnel accepted');
     log('forged tunnel rejected');
 
+    // a friend cannot approve their own join request ("answered" belongs to the host's click)
+    A.sentInvites.clear();
+    A.store.data.settings.openToFriends = false;
+    const tokensBefore = A.tokens.size;
+    B.transport.send(B.byUuid.get(au), { t: 'join-req', rid: 'forged-yes', answered: 'yes' });
+    await until(() => A.joinReqs.has(bu), 10000, 'host asked instead of letting B in');
+    if (A.tokens.size !== tokensBefore) throw new Error('self-approved join request was accepted');
+    log('self-approved join request held for the host');
+
     B.stop();
     await until(() => !A.snapshot().friends[0].online, 60000, 'offline detection');
     log('A sees B go offline');
