@@ -1,19 +1,29 @@
 package net.zerow.client.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.InactivityFpsLimiter;
 import net.zerow.client.ZerowConfig;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Lower FPS while the window is in the background (tabbed out), so the PC cools down. */
+/** Menus outside a world run at the monitor's refresh rate (within your FPS cap) instead of a fixed 60. */
 @Mixin(InactivityFpsLimiter.class)
-public class InactivityFpsLimiterMixin {
-    @Inject(method = "update", at = @At("RETURN"), cancellable = true)
-    private void zerow$unfocused(CallbackInfoReturnable<Integer> cir) {
-        int cap = ZerowConfig.INSTANCE.unfocusedFps;
-        if (cap > 0 && !MinecraftClient.getInstance().isWindowFocused()) cir.setReturnValue(Math.min(cir.getReturnValueI(), cap));
+public abstract class InactivityFpsLimiterMixin {
+    @Shadow private int maxFps;
+    @Shadow public abstract InactivityFpsLimiter.LimitReason getLimitReason();
+
+    @ModifyReturnValue(method = "update", at = @At("RETURN"))
+    private int zerow$menuRate(int fps) {
+        if (!ZerowConfig.INSTANCE.smoothMenus || getLimitReason() != InactivityFpsLimiter.LimitReason.OUT_OF_LEVEL_MENU) return fps;
+        int hz;
+        try {
+            hz = MinecraftClient.getInstance().getWindow().getRefreshRate();
+        } catch (RuntimeException e) {
+            return fps;
+        }
+        if (hz < 60) return fps;
+        return Math.min(Math.min(hz, 240), maxFps);
     }
 }

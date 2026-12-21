@@ -30,6 +30,20 @@ public final class Head3D {
      * @param yaw   rotation around the vertical axis (radians)
      * @param pitch tilt towards the viewer (radians, positive shows the top)
      */
+    private static final java.util.Map<Object, double[]> LOOK = new java.util.WeakHashMap<>();
+
+    /** Eases a head's yaw/pitch towards where it should look, so it turns smoothly instead of snapping. */
+    public static float[] follow(Object owner, float yaw, float pitch) {
+        long now = net.minecraft.util.Util.getMeasuringTimeMs();
+        double[] s = LOOK.computeIfAbsent(owner, k -> new double[]{yaw, pitch, now});
+        double dt = Math.min(0.1, Math.max(0, (now - s[2]) / 1000.0));
+        double k = 1 - Math.exp(-dt * 12);
+        s[0] += (yaw - s[0]) * k;
+        s[1] += (pitch - s[1]) * k;
+        s[2] = now;
+        return new float[]{(float) s[0], (float) s[1]};
+    }
+
     public static void draw(DrawContext c, Identifier skin, int skinH, float cx, float cy, float size, float yaw, float pitch, float alpha) {
         // big heads become full holograms, small ones only get a hint of it
         float holo = net.zerow.client.ZerowConfig.INSTANCE.fxHolo ? Math.max(0.15f, Math.min(1f, (size - 8f) / 34f)) : -1f;

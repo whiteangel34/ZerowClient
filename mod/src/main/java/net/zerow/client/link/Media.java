@@ -8,12 +8,14 @@ public final class Media {
 
     public static volatile String title = "";
     public static volatile String artist = "";
+    public static volatile String source = "";   // SoundCloud, Spotify, YouTube, Chrome... (may be empty)
     public static volatile boolean playing;
     public static volatile long durMs;
     private static volatile long posMs;
     private static volatile long at;
 
-    public static void update(String t, String a, boolean p, long pos, long dur) {
+    public static void update(String t, String a, String src, boolean p, long pos, long dur) {
+        source = src == null ? "" : src;
         title = t == null ? "" : t;
         artist = a == null ? "" : a;
         playing = p;

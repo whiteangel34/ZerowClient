@@ -145,6 +145,16 @@ public final class PauseMenu {
         HeadHologram holo = access.zerow$addDrawableChild(new HeadHologram(Math.round(headCx), Math.round(headCy), headSize, ringR, screen));
         Motion.enter(holo, openedAt, 120, 700, 0, 10, 0.55f);
 
+        // friend requests pop up above the head with Accept / Deny
+        int rx = Math.max(railX + railW + 8, Math.round(headCx - RequestPrompt.W / 2f));
+        RequestPrompt prompt = access.zerow$addDrawableChild(new RequestPrompt(rx, 6));
+        access.zerow$addDrawableChild(prompt.acceptButton());
+        access.zerow$addDrawableChild(prompt.denyButton());
+        // the card sits over the head: its buttons get first pick of clicks
+        @SuppressWarnings("unchecked") java.util.List<net.minecraft.client.gui.Element> kids = (java.util.List<net.minecraft.client.gui.Element>) screen.children();
+        kids.remove(prompt.acceptButton()); kids.remove(prompt.denyButton());
+        kids.add(0, prompt.denyButton()); kids.add(0, prompt.acceptButton());
+
         buildTab();
     }
 
@@ -270,6 +280,11 @@ public final class PauseMenu {
         ZerowConfig z = ZerowConfig.INSTANCE;
         List<Row> r = new ArrayList<>();
         r.add(header("VIEW"));
+        int maxScale = Math.max(1, mc.getWindow().calculateScaleFactor(0, mc.forcesUnicodeFont()));
+        int scale = Math.min(o.getGuiScale().getValue(), maxScale);
+        r.add(new Row(26, (x, y, w) -> add(new ZSlider(x, y, w, "GUI scale", 0, maxScale, 1, scale,
+                v -> v == 0 ? "Auto" : v + "×", v -> {})
+                .commitOnRelease(v -> { o.getGuiScale().setValue(v); optionsChanged = true; mc.onResolutionChanged(); }))));
         r.add(slider("Render distance", 2, 32, 1, o.getViewDistance().getValue(), v -> v + " ch", v -> { o.getViewDistance().setValue(v); optionsChanged = true; }));
         r.add(slider("Simulation", 5, 32, 1, o.getSimulationDistance().getValue(), v -> v + " ch", v -> { o.getSimulationDistance().setValue(v); optionsChanged = true; }));
         r.add(slider("Max FPS", 10, 260, 10, o.getMaxFps().getValue(), v -> v >= 260 ? "∞" : String.valueOf(v), v -> { o.getMaxFps().setValue(v); optionsChanged = true; }));
@@ -292,6 +307,11 @@ public final class PauseMenu {
         }))));
         r.add(header("ZEROW ENGINE"));
         r.add(toggle("Occlusion culling", () -> z.occlusionCulling, v -> { z.occlusionCulling = v; z.save(); }));
+        r.add(toggle("Fastest server route", () -> z.fastRoute, v -> { z.fastRoute = v; z.save(); }));
+        r.add(header("SMOOTHNESS"));
+        r.add(toggle("Precise frame pacing", () -> z.framePacing, v -> { z.framePacing = v; z.save(); }));
+        r.add(toggle("Menus at monitor refresh rate", () -> z.smoothMenus, v -> { z.smoothMenus = v; z.save(); }));
+        r.add(toggle("Smooth scrolling", () -> z.smoothScroll, v -> { z.smoothScroll = v; z.save(); }));
         r.add(slider("Entity distance", 16, 128, 8, z.entityDistance, v -> v + " m", v -> { z.entityDistance = v; z.save(); }));
         r.add(slider("Chests & signs", 16, 128, 8, z.blockEntityDistance, v -> v + " m", v -> { z.blockEntityDistance = v; z.save(); }));
         r.add(slider("Particle limit", 500, 10000, 500, z.particleLimit, String::valueOf, v -> { z.particleLimit = v; z.save(); }));
@@ -369,6 +389,7 @@ public final class PauseMenu {
         r.add(toggle("Zerow menu blur", () -> z.fxBlur, v -> { z.fxBlur = v; z.save(); }));
         r.add(toggle("Bloom glow", () -> z.fxBloom, v -> { z.fxBloom = v; z.save(); }));
         r.add(toggle("Holographic heads", () -> z.fxHolo, v -> { z.fxHolo = v; z.save(); }));
+        r.add(toggle("Zerow style for all menus", () -> z.vanillaSkin, v -> { z.vanillaSkin = v; z.save(); }));
         r.add(header("BACKGROUND"));
         r.add(slider("FPS when tabbed out", 0, 60, 5, z.unfocusedFps, v -> v == 0 ? "off" : String.valueOf(v), v -> { z.unfocusedFps = v; z.save(); }));
         if (Bridge.connected()) {
@@ -405,7 +426,7 @@ public final class PauseMenu {
         }
         if (!net.zerow.client.link.Friends.incoming.isEmpty()) {
             rows.add(header("FRIEND REQUESTS"));
-            for (var r : net.zerow.client.link.Friends.incoming) rows.add(pair("Accept " + r.name(), Icons.ADDFRIEND, ZButton.Style.GOLD, () -> net.zerow.client.link.Friends.action("accept", r.uuid()), "No", () -> net.zerow.client.link.Friends.action("decline", r.uuid())));
+            for (var r : net.zerow.client.link.Friends.incoming) rows.add(pair("Accept " + r.name(), Icons.ADDFRIEND, ZButton.Style.GOLD, () -> net.zerow.client.link.Friends.action("accept", r.uuid()), "Deny", () -> net.zerow.client.link.Friends.action("decline", r.uuid())));
         }
         List<net.zerow.client.link.Friends.Friend> on = net.zerow.client.link.Friends.friends.stream().filter(net.zerow.client.link.Friends.Friend::online).toList();
         rows.add(header("ONLINE · " + on.size() + " / " + net.zerow.client.link.Friends.friends.size()));

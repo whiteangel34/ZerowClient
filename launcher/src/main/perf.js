@@ -72,6 +72,64 @@ function setPriority(pid, level) {
   try { os.setPriority(pid, map[level] ?? map.above); return true; } catch { return false; }
 }
 
+// ------------------------------------------------------------------ GPU focus
+/**
+ * Puts the game first on the graphics card while it runs:
+ *  - GPU scheduling priority "High" (falls back to "Above normal"), so the game's frames
+ *    are drawn before work from the browser, Discord, overlays and the launcher itself.
+ *  - Windows power throttling (EcoQoS / efficiency cores, lazy timers) switched off
+ *    for the game, so Windows never treats it as a background app.
+ * Both only touch the game process and end with it - nothing is changed system-wide.
+ */
+const FOCUS_CS = `
+using System;
+using System.Runtime.InteropServices;
+public static class ZerowFocus {
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("gdi32.dll")] static extern int D3DKMTSetProcessSchedulingPriorityClass(IntPtr h, int priorityClass);
+  [StructLayout(LayoutKind.Sequential)] struct ThrottleState { public uint Version; public uint ControlMask; public uint StateMask; }
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetProcessInformation(IntPtr h, int infoClass, ref ThrottleState info, uint size);
+  public static string Run(int pid) {
+    IntPtr h = OpenProcess(0x0200 | 0x1000, false, pid); // SET_INFORMATION | QUERY_LIMITED_INFORMATION
+    if (h == IntPtr.Zero) return "{\\"ok\\":false,\\"error\\":" + Marshal.GetLastWin32Error() + "}";
+    string gpu = "none";
+    try {
+      if (D3DKMTSetProcessSchedulingPriorityClass(h, 4) == 0) gpu = "high";          // D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH
+      else if (D3DKMTSetProcessSchedulingPriorityClass(h, 3) == 0) gpu = "above";    // ..._ABOVE_NORMAL
+    } catch (EntryPointNotFoundException) { }
+    bool noThrottle = false;
+    try {
+      ThrottleState s = new ThrottleState();
+      s.Version = 1; s.ControlMask = 0x1 | 0x4; s.StateMask = 0;                     // EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, both off
+      noThrottle = SetProcessInformation(h, 4, ref s, 12);                           // ProcessPowerThrottling
+      if (!noThrottle) { s.ControlMask = 0x1; noThrottle = SetProcessInformation(h, 4, ref s, 12); } // Windows 10
+    } catch (EntryPointNotFoundException) { }
+    CloseHandle(h);
+    return "{\\"ok\\":true,\\"gpu\\":\\"" + gpu + "\\",\\"noThrottle\\":" + (noThrottle ? "true" : "false") + "}";
+  }
+}`;
+
+function focusScript(pid) {
+  return `$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition @'\n${FOCUS_CS}\n'@\n[ZerowFocus]::Run(${Number(pid) | 0})`;
+}
+
+async function focusGame(pid) {
+  if (process.platform !== 'win32' || !pid) return { ok: false, reason: 'Only on Windows.' };
+  const encoded = Buffer.from(focusScript(pid), 'utf16le').toString('base64');
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { timeout: 30000 });
+  const line = r.stdout.trim().split(/\r?\n/).pop() || '';
+  try { return JSON.parse(line); } catch { return { ok: false, reason: (r.stderr || line).trim().slice(0, 200) }; }
+}
+
+/** The launcher steps back while you play (and comes back afterwards). */
+function stepBack(pids, on) {
+  const level = on ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL;
+  let n = 0;
+  for (const pid of pids) { try { os.setPriority(pid, level); n++; } catch { /* process gone */ } }
+  return n;
+}
+
 // ------------------------------------------------------------------ memory + JVM
 /**
  * Too little RAM -> stutter from constant GC. Too much -> long GC pauses and less
@@ -176,4 +234,5 @@ function applyOptions(gameDir, s) {
 module.exports = {
   routeToDedicatedGpu, listGpus, isIntegratedName, getPowerPlan, setPowerPlan, setPriority,
   recommendRam, jvmFlags, PRESETS, applyOptions, readOptions, run,
+  focusGame, focusScript, FOCUS_CS, stepBack,
 };

@@ -242,7 +242,7 @@ public final class TitleHud {
             if (!has) {
                 Gfx.text(c, "Nothing playing", Math.round(tx + slide), y + 5, Theme.alpha(Theme.TEXT, a * textIn), true);
                 // waiting dots ripple after the subtitle
-                String sub = "Spotify · YouTube · any player";
+                String sub = "Spotify · SoundCloud · YouTube · any player";
                 Gfx.textScaled(c, sub, tx + slide * 1.5f, y + 16, 0.62f, Theme.alpha(Theme.DIM, a * Motion.clamp01(textIn * 1.5f - 0.3f)), false);
                 return;
             }
@@ -278,7 +278,11 @@ public final class TitleHud {
             if (rowA > 0.02f) {
                 String times = Gfx.time(pos) + (dur > 0 ? " / " + Gfx.time(dur) : "");
                 float timesW = Gfx.font().getWidth(times) * 0.6f;
-                Gfx.textScaled(c, Gfx.fit(Media.artist, Math.round((tw - timesW - 4) / 0.66f)), tx, y + 14.5f, 0.66f, Theme.alpha(Theme.MUTED, a * rowA), false);
+                // artist, then where it plays from (the source always stays visible; the artist is shortened first)
+                int room = Math.round((tw - timesW - 4) / 0.66f);
+                String src = Media.source.isEmpty() ? "" : (Media.artist.isEmpty() ? "" : " · ") + Media.source;
+                String by = Gfx.fit(Media.artist, Math.max(0, room - Gfx.font().getWidth(src))) + src;
+                Gfx.textScaled(c, Gfx.fit(by, room), tx, y + 14.5f, 0.66f, Theme.alpha(Theme.MUTED, a * rowA), false);
                 Gfx.textScaled(c, times, tx + tw - timesW, y + 14.8f, 0.6f, Theme.alpha(0xDDFFFFFF, a * rowA), false);
             }
             if (hot > 0.02f) {

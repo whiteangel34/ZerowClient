@@ -17,6 +17,8 @@ public class ZSlider extends SliderWidget {
     private int current;
     private float shown = Float.NaN, grow;
     private long bumpAt;
+    private java.util.function.IntConsumer onCommit;   // settings that are costly to apply (GUI scale) wait for the release
+    private int committed;
 
     public ZSlider(int x, int y, int w, String label, int min, int max, int step, int value, IntFunction<String> format, IntConsumer onChange) {
         super(x, y, w, 22, Text.literal(label), (Math.max(min, Math.min(max, value)) - min) / (double) (max - min));
@@ -27,7 +29,34 @@ public class ZSlider extends SliderWidget {
         this.format = format;
         this.onChange = onChange;
         this.current = snap();
+        this.committed = current;
         updateMessage();
+    }
+
+    /** Applies the value only when the mouse lets go (or after a key press), like Minecraft's own GUI scale slider. */
+    public ZSlider commitOnRelease(java.util.function.IntConsumer commit) {
+        this.onCommit = commit;
+        return this;
+    }
+
+    private void commit() {
+        if (onCommit != null && current != committed) {
+            committed = current;
+            onCommit.accept(current);
+        }
+    }
+
+    @Override
+    public void onRelease(net.minecraft.client.gui.Click click) {
+        super.onRelease(click);
+        commit();
+    }
+
+    @Override
+    public boolean keyPressed(net.minecraft.client.input.KeyInput input) {
+        boolean handled = super.keyPressed(input);
+        if (handled) commit();
+        return handled;
     }
 
     private int snap() {

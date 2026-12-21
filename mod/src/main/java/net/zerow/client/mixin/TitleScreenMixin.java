@@ -55,6 +55,10 @@ public abstract class TitleScreenMixin extends Screen {
         zerow$profile = this.addDrawableChild(new TitleHud.ProfileButton(this.width));
         zerow$friends = this.addDrawableChild(new TitleHud.FriendsButton(this.width, true));
         zerow$music = this.addDrawableChild(new TitleHud.MusicButton());
+        // friend requests pop up under the music card with Accept / Deny
+        net.zerow.client.ui.RequestPrompt prompt = this.addDrawableChild(new net.zerow.client.ui.RequestPrompt(4, 34));
+        this.addDrawableChild(prompt.acceptButton());
+        this.addDrawableChild(prompt.denyButton());
     }
 
     /** Animated Zerow background instead of the panorama (or a darkened panorama if turned off). */

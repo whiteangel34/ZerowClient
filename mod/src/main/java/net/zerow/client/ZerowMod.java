@@ -25,6 +25,7 @@ public final class ZerowMod implements ClientModInitializer {
     public void onInitializeClient() {
         LOG.info("ZerowClient {} ready (bridge: {})", VERSION, System.getProperty("zerow.bridge") != null ? "launcher" : "standalone");
         Bridge.start();
+        net.zerow.client.perf.GameThread.focus();
     }
 
     /** Client tick (20/s). */

@@ -29,17 +29,23 @@ The friends system proves who a player is with Mojang's standard session check (
 ## Launcher
 - **Every Minecraft version** from Mojang's manifest, down to rd-132211, with the right Java runtime chosen automatically (Java 8, 17, 21, 25).
 - **Fabric profiles**, each in its own game folder.
-- **Render engines:** OpenGL (Sodium, plus Iris for shaders) or Vulkan (VulkanMod), with Lithium, FerriteCore, BadOptimizations, Krypton and Moonrise. *Auto* measures both on your PC and keeps the faster one.
+- **Render engines:** OpenGL (Sodium, plus Iris for shaders) or Vulkan (VulkanMod), with Lithium, FerriteCore, BadOptimizations, Krypton and Moonrise (plus ImmediatelyFast and MoreCulling on OpenGL). *Auto* measures both on your PC and keeps the faster one.
 - **FPS tuning from outside the game:** dedicated GPU routing, tuned JVM flags, automatic RAM sizing, CPU priority, optional High-performance power plan while playing.
+- **GPU focus:** while you play, the game gets high GPU scheduling priority, Windows power throttling is turned off for it, its render thread runs as a Windows "Games" thread, and the launcher steps back. Only the game process is touched.
+- **Engine tuning on fast PCs:** at a measured 240+ FPS, VulkanMod/Sodium may prepare one more frame ahead (back to default below 120 FPS or with shaders; your own changes are kept).
+- **Fastest server route:** servers with several addresses are probed and the quickest one is used.
+- **Installer:** a dark one-user installer (no admin rights) with update detection, English and German.
 - **Content:** drag & drop mods, resource packs and shader packs. Packs and shaders reload live; mods are staged and the game relaunches into the same world or server.
 - **AI Doctor:** an offline rule engine for crashes and FPS drops, plus optional Claude analysis with your own API key.
-- **Now playing** from Windows media controls, shown on the in-game title screen.
+- **Now playing** from Windows media controls (Spotify, SoundCloud, YouTube, Apple Music and any other player), following whichever one is actually playing, shown on the in-game title screen with where it plays from.
 
 ## In-game (1.21.11)
 - **Title screen:** animated GPU background, album-cover music card, digital clock, holographic profile head, friends button.
 - **Pause menu:** a large holographic 3D head in the middle, tabs for Game, FPS & Graphics, Resource Packs, Shaders, Mods, Friends and Zerow settings.
+- **Smoothness:** even frame pacing when FPS is capped, menus at your monitor's refresh rate, smooth scrolling, GUI scale slider like vanilla.
+- **Every menu skinned:** vanilla options, world lists, sliders, text fields and tooltips use the Zerow look.
 - **Effects:** frosted-glass panels over a dual-Kawase blur, a smoother menu blur with a focus pull, bloom on ZerowClient screens, holographic heads. Effects run only while a menu is open, never during gameplay, and can each be turned off.
-- **Friends:** friend requests, chat, invites, and joining a friend's singleplayer world, connected peer to peer.
+- **Friends:** add people by username (they accept or deny), chat, invites, and joining a friend's singleplayer world, connected peer to peer.
 - The mod is loaded with `-Dfabric.addMods` from the launcher's folder, so it never appears in `mods/`. It needs no Fabric API.
 
 ## Building

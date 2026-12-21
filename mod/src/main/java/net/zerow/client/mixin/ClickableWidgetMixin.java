@@ -18,6 +18,7 @@ public abstract class ClickableWidgetMixin {
 
     @Inject(method = "render", at = @At("HEAD"))
     private void zerow$motionBegin(DrawContext context, int mouseX, int mouseY, float deltaTicks, CallbackInfo ci) {
+        if (this instanceof net.zerow.client.ui.SmoothScroll s) s.zerow$stepScroll();
         zerow$savedAlpha = Motion.begin((ClickableWidget) (Object) this, context, this.alpha);
     }
 

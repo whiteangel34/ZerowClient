@@ -96,7 +96,7 @@ public final class Bridge {
         switch (type) {
             case "config" -> ZerowConfig.INSTANCE.apply(m.getAsJsonObject("settings"));
             case "media" -> {
-                Media.update(str(m, "title"), str(m, "artist"), m.has("playing") && m.get("playing").getAsBoolean(),
+                Media.update(str(m, "title"), str(m, "artist"), str(m, "source"), m.has("playing") && m.get("playing").getAsBoolean(),
                         m.has("posMs") ? m.get("posMs").getAsLong() : 0, m.has("durMs") ? m.get("durMs").getAsLong() : 0);
                 if (m.has("cover")) Textures.setCover(m.get("cover").getAsString());
             }

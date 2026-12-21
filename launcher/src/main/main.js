@@ -68,7 +68,7 @@ const socialTransport = friends.transport;
 media.on('update', (state, { coverChanged }) => {
   send('media', state);
   if (session.bridge && session.bridge.connected) {
-    const msg = { type: 'media', title: state.title, artist: state.artist, playing: state.playing, posMs: state.posMs, durMs: state.durMs };
+    const msg = { type: 'media', title: state.title, artist: state.artist, source: state.source, playing: state.playing, posMs: state.posMs, durMs: state.durMs };
     if (coverChanged) msg.cover = state.cover || '';
     session.bridge.send(msg);
   }
@@ -78,16 +78,22 @@ media.on('update', (state, { coverChanged }) => {
 session.on('log', (line) => send('game-log', line));
 session.on('notice', (text) => send('toast', { kind: 'info', text }));
 session.on('engine', (e) => send('engine', e));
+let steppedBack = [];
 session.on('started', (info) => {
   send('game-state', { running: true, ...info });
   const s = config.load().settings;
   if (s.afterLaunch === 'minimize' && win) win.minimize();
   if (s.afterLaunch === 'hide' && win) win.hide();
+  // GPU focus: the launcher steps back so the game gets the CPU and GPU first
+  if (s.gpuFocus !== false) {
+    steppedBack = app.getAppMetrics().map((m) => m.pid);
+    perf.stepBack(steppedBack, true);
+  }
 });
 session.on('bridge-connected', () => {
   const s = config.load().settings;
   session.bridge.send({ type: 'config', settings: pick(s, ['occlusionCulling', 'entityDistance', 'blockEntityDistance', 'particleLimit', 'unfocusedFps', 'musicWidget', 'clockWidget', 'profileWidget', 'clock24h', 'fxGlass', 'fxBlur', 'fxBloom', 'fxHolo']) });
-  if (media.state) session.bridge.send({ type: 'media', ...pick(media.state, ['title', 'artist', 'playing', 'posMs', 'durMs']), cover: media.state.cover || '' });
+  if (media.state) session.bridge.send({ type: 'media', ...pick(media.state, ['title', 'artist', 'source', 'playing', 'posMs', 'durMs']), cover: media.state.cover || '' });
   send('game-state', { running: true, bridge: true });
   friends.onBridgeConnected();
 });
@@ -108,6 +114,7 @@ session.on('bridge', (m) => {
 });
 session.on('exit', async (info) => {
   runningVersion = '';
+  if (steppedBack.length) { perf.stepBack(steppedBack, false); steppedBack = []; }
   friends.onExit();
   const pend = content.applyPending(info.instanceId);
   send('game-state', { running: false, code: info.code });
@@ -204,8 +211,8 @@ handle('perf:max', (id) => {
   const inst = config.instance(id);
   const changes = [];
   const s = config.load().settings;
-  const want = { gpuRouting: true, powerBoost: true, priority: s.priority === 'high' ? 'high' : 'above', ramMode: 'auto' };
-  const label = { gpuRouting: 'dedicated GPU', powerBoost: 'High performance power plan', priority: 'higher CPU priority', ramMode: 'auto RAM' };
+  const want = { gpuRouting: true, powerBoost: true, gpuFocus: true, priority: s.priority === 'high' ? 'high' : 'above', ramMode: 'auto' };
+  const label = { gpuRouting: 'dedicated GPU', powerBoost: 'High performance power plan', gpuFocus: 'GPU focus', priority: 'higher CPU priority', ramMode: 'auto RAM' };
   for (const [k, v] of Object.entries(want)) if (s[k] !== v) changes.push(label[k]);
   config.setSettings(want);
   const o = { ...(inst.options || {}) };

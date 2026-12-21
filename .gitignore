@@ -4,6 +4,9 @@ build/
 !launcher/build/
 launcher/build/*
 !launcher/build/installer/
+!launcher/build/icon.ico
+!launcher/build/icon.png
+!launcher/build/afterPack.js
 .gradle/
 .kotlin/
 run/

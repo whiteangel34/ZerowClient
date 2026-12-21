@@ -1,6 +1,9 @@
 'use strict';
-// "Now playing" from Windows' media controls (Spotify, YouTube in a browser, Apple Music, ...).
-// One long-lived Windows PowerShell 5.1 process reads the WinRT media session every second.
+// "Now playing" from Windows' media controls (Spotify, SoundCloud, YouTube in a browser, Apple Music, ...).
+// One long-lived Windows PowerShell 5.1 process reads the WinRT media sessions every second.
+// When several players are open it follows the one that is actually playing (Windows' own "current"
+// session is often a paused Spotify while SoundCloud plays in a browser), and it names the source:
+// from the player's app id, or for a browser from its window titles (SoundCloud, YouTube...).
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 
@@ -14,16 +17,63 @@ $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime]
 $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 $lastKey = ''
+$script:lastId = ''
+# window titles that name a music site, to tell which site a browser is playing
+$canWin = $true
+try {
+  Add-Type -Language CSharp -TypeDefinition @"
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+public static class ZWin {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static string[] Titles(string pattern) {
+    List<string> list = new List<string>();
+    Regex re = new Regex(pattern, RegexOptions.IgnoreCase);
+    EnumWindows(delegate (IntPtr h, IntPtr l) {
+      if (IsWindowVisible(h)) {
+        StringBuilder sb = new StringBuilder(512);
+        if (GetWindowText(h, sb, 512) > 0 && re.IsMatch(sb.ToString())) list.Add(sb.ToString());
+      }
+      return true;
+    }, IntPtr.Zero);
+    return list.ToArray();
+  }
+}
+"@
+} catch { $canWin = $false }
+# the playing session wins; otherwise stay with the last one shown; otherwise Windows' current session
+function Pick-Session {
+  if (-not $mgr) { return $null }
+  $all = @($mgr.GetSessions())
+  $play = @($all | Where-Object { $_.GetPlaybackInfo().PlaybackStatus -eq 4 })
+  $pick = $null
+  if ($play.Count -gt 0) {
+    $pick = $play | Where-Object { $_.SourceAppUserModelId -eq $script:lastId } | Select-Object -First 1
+    if (-not $pick) { $pick = $play[0] }
+  } else {
+    $pick = $all | Where-Object { $_.SourceAppUserModelId -eq $script:lastId } | Select-Object -First 1
+    if (-not $pick) { $pick = $mgr.GetCurrentSession() }
+  }
+  if ($pick) { $script:lastId = $pick.SourceAppUserModelId }
+  return $pick
+}
 # commands from the launcher arrive on stdin (one per line): toggle / next / prev
 $cmdTask = [Console]::In.ReadLineAsync()
 while ($true) {
   $out = @{ playing = $false }
-  $s = $null; if ($mgr) { $s = $mgr.GetCurrentSession() }
+  $s = Pick-Session
   if ($s) {
     $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
     $t = $s.GetTimelineProperties()
     $pb = $s.GetPlaybackInfo()
     $out.app = $s.SourceAppUserModelId
+    if ($canWin) { try { $out.titles = @([ZWin]::Titles('SoundCloud|YouTube|Spotify|Deezer|TIDAL|Apple Music|Bandcamp|Mixcloud|Audiomack')) } catch { } }
     $out.playing = ($pb.PlaybackStatus -eq 4)
     if ($p) { $out.title = $p.Title; $out.artist = $p.Artist; $out.album = $p.AlbumTitle }
     $out.posMs = [int64]$t.Position.TotalMilliseconds
@@ -48,7 +98,7 @@ while ($true) {
     if ($cmdTask.IsCompleted) {
       $cmd = $cmdTask.Result
       if ($cmd -eq $null) { exit }
-      $s = $null; if ($mgr) { $s = $mgr.GetCurrentSession() }
+      $s = Pick-Session
       if ($s) {
         switch ($cmd.Trim()) {
           'toggle' { $null = Await ($s.TryTogglePlayPauseAsync()) ([bool]) }
@@ -65,12 +115,58 @@ while ($true) {
 }
 `;
 
+// ---------------------------------------------------------------- source names
+
+const APPS = [
+  [/soundcloud/, 'SoundCloud'], [/spotify/, 'Spotify'], [/applemusic|appleinc\.apple/, 'Apple Music'],
+  [/deezer/, 'Deezer'], [/tidal/, 'TIDAL'], [/amazon.*music/, 'Amazon Music'], [/youtube/, 'YouTube'],
+  [/zunemusic|mediaplayer/, 'Media Player'], [/vlc/, 'VLC'],
+];
+const BROWSERS = [
+  [/msedge|microsoftedge/, 'Edge'], [/chrome/, 'Chrome'], [/firefox|308046b0af4a39cb/, 'Firefox'],
+  [/opera/, 'Opera'], [/brave/, 'Brave'], [/vivaldi/, 'Vivaldi'], [/arc/, 'Arc'],
+];
+// sites a browser tab can play from, as they appear in window titles (most specific first)
+const SITES = [
+  ['YouTube Music', /youtube music/i], ['SoundCloud', /soundcloud/i], ['YouTube', /youtube/i], ['Spotify', /spotify/i],
+  ['Deezer', /deezer/i], ['TIDAL', /tidal/i], ['Apple Music', /apple music/i], ['Bandcamp', /bandcamp/i],
+  ['Mixcloud', /mixcloud/i], ['Audiomack', /audiomack/i],
+];
+
+const norm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Names where the music comes from. memory (a Map) keeps the last site found per browser, so a
+ * SoundCloud tab that goes to the background keeps its name until another site shows up.
+ */
+function sourceOf(m, memory = new Map()) {
+  const app = String(m.app || '').toLowerCase();
+  for (const [re, name] of APPS) if (re.test(app)) return name;
+  const browser = BROWSERS.find(([re]) => re.test(app));
+  if (!browser) return '';
+  const titles = (Array.isArray(m.titles) ? m.titles : m.titles ? [m.titles] : []).map(String);
+  const track = norm(m.title).slice(0, 28);
+  const siteIn = (t) => (SITES.find(([, re]) => re.test(t)) || [])[0];
+  // strong: a window shows the site and this very track
+  if (track) {
+    for (const t of titles) {
+      const site = siteIn(t);
+      if (site && norm(t).includes(track)) { memory.set(app, site); return site; }
+    }
+  }
+  // weak: exactly one music site is open in a window
+  const open = [...new Set(titles.map(siteIn).filter(Boolean))];
+  if (open.length === 1) { memory.set(app, open[0]); return open[0]; }
+  return memory.get(app) || browser[1];
+}
+
 class MediaWatcher extends EventEmitter {
   constructor(toPng) {
     super();
     this.toPng = toPng; // (Buffer) => Buffer (PNG, small)
     this.proc = null;
     this.state = null;
+    this.sites = new Map();
   }
 
   start() {
@@ -96,7 +192,7 @@ class MediaWatcher extends EventEmitter {
     // Spotify & co. update the timeline rarely: extrapolate while playing.
     const pos = m.playing ? (m.posMs || 0) + Math.max(0, m.updatedAgoMs || 0) : (m.posMs || 0);
     const next = {
-      title: m.title || '', artist: m.artist || '', album: m.album || '', app: m.app || '',
+      title: m.title || '', artist: m.artist || '', album: m.album || '', app: m.app || '', source: m.title ? sourceOf(m, this.sites) : '',
       playing: !!m.playing, durMs: Math.max(0, m.durMs || 0), posMs: Math.min(pos, m.durMs || pos), at: now,
     };
     let cover;
@@ -119,4 +215,4 @@ class MediaWatcher extends EventEmitter {
   stop() { if (this.proc) this.proc.kill(); this.proc = null; }
 }
 
-module.exports = { MediaWatcher, SCRIPT };
+module.exports = { MediaWatcher, SCRIPT, sourceOf };

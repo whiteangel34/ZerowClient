@@ -216,3 +216,105 @@ test('friends: peer ids and status are sanitised', () => {
   assert.strictEqual(st.where, 'menu');
   assert.strictEqual(st.world.length, 80);
 });
+
+// ---------------------------------------------------------------- now playing: where it comes from
+const { sourceOf } = require('../src/main/media');
+
+test('media source: apps are named from their app id', () => {
+  assert.equal(sourceOf({ app: 'Spotify.exe', title: 'x' }), 'Spotify');
+  assert.equal(sourceOf({ app: 'SoundCloud.SoundCloud_abc!App', title: 'x' }), 'SoundCloud');
+  assert.equal(sourceOf({ app: 'AppleInc.AppleMusicWin_nzyj5cx40ttqa!App', title: 'x' }), 'Apple Music');
+  assert.equal(sourceOf({ app: 'SomethingElse', title: 'x' }), '');
+});
+
+test('media source: a browser playing SoundCloud is recognised from its window title', () => {
+  const titles = ['Stream Midnight City by M83 | Listen online for free on SoundCloud - Google Chrome', 'Inbox - Mail'];
+  assert.equal(sourceOf({ app: 'Chrome', title: 'Midnight City', titles }), 'SoundCloud');
+  assert.equal(sourceOf({ app: 'MSEdge', title: 'Midnight City', titles: titles[0] }), 'SoundCloud');   // single title as a string
+  assert.equal(sourceOf({ app: '308046B0AF4A39CB', title: 'Midnight City', titles }), 'SoundCloud'); // Firefox
+});
+
+test('media source: the window showing the track decides between several sites', () => {
+  const titles = ['lofi beats - YouTube - Google Chrome', 'Stream Midnight City by M83 | Listen online for free on SoundCloud'];
+  assert.equal(sourceOf({ app: 'Chrome', title: 'lofi beats', titles }), 'YouTube');
+  assert.equal(sourceOf({ app: 'Chrome', title: 'Midnight City', titles }), 'SoundCloud');
+  assert.equal(sourceOf({ app: 'Chrome', title: 'Something', titles }), 'Chrome');   // two sites, no match: just the browser
+});
+
+test('media source: SoundCloud keeps its name when its tab goes to the background', () => {
+  const memory = new Map();
+  assert.equal(sourceOf({ app: 'Chrome', title: 'Midnight City', titles: ['Midnight City by M83 | SoundCloud'] }, memory), 'SoundCloud');
+  assert.equal(sourceOf({ app: 'Chrome', title: 'Next Song', titles: ['Reddit - Google Chrome'] }, memory), 'SoundCloud');
+  assert.equal(sourceOf({ app: 'Chrome', title: 'A video', titles: ['A video - YouTube'] }, memory), 'YouTube');
+});
+
+test('media source: the PowerShell reader follows the playing session and lists window titles', () => {
+  const { SCRIPT } = require('../src/main/media');
+  assert.match(SCRIPT, /function Pick-Session/);
+  assert.match(SCRIPT, /PlaybackStatus -eq 4/);
+  assert.match(SCRIPT, /\[ZWin\]::Titles\('SoundCloud/);
+  assert.ok(!SCRIPT.includes('GetCurrentSession() }\n  if ($s)'), 'no longer reads only the current session');
+});
+
+// ---------------------------------------------------------------- GPU focus
+test('GPU focus script targets only the game pid and is a valid here-string', () => {
+  const perf = require('../src/main/perf');
+  const s = perf.focusScript(4321);
+  assert.match(s, /\[ZerowFocus\]::Run\(4321\)$/);
+  assert.match(s, /\n'@\n/);                                      // here-string closes at line start
+  assert.ok(!/powercfg|reg add|HKLM/i.test(s));                   // nothing system-wide
+  assert.match(perf.FOCUS_CS, /D3DKMTSetProcessSchedulingPriorityClass\(h, 4\)/);
+  assert.equal(perf.focusScript('12; Remove-Item x'), perf.focusScript(12).replace('(12)', '(0)')); // pid is forced to a number
+});
+
+test('GPU focus is skipped outside Windows', async () => {
+  const perf = require('../src/main/perf');
+  if (process.platform === 'win32') return;
+  assert.equal((await perf.focusGame(1)).ok, false);
+});
+
+test('launcher steps back and comes back', () => {
+  const perf = require('../src/main/perf');
+  const os = require('os');
+  const { spawn } = require('child_process');
+  const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 3000)']);
+  try {
+    assert.equal(perf.stepBack([child.pid, 999999], true), 1);
+    assert.equal(os.getPriority(child.pid), os.constants.priority.PRIORITY_BELOW_NORMAL);
+    perf.stepBack([child.pid], false);
+    // raising priority back may need rights on Linux; on Windows it always works
+    if (process.platform === 'win32') assert.equal(os.getPriority(child.pid), os.constants.priority.PRIORITY_NORMAL);
+  } finally { child.kill(); }
+});
+
+// ---------------------------------------------------------------- engine tuning
+test('engine tuning only on fast PCs, reverts when slow or with shaders, respects player changes', () => {
+  const loaders = require('../src/main/loaders');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zt-'));
+  fs.mkdirSync(path.join(dir, 'config'));
+  const vk = path.join(dir, 'config', 'vulkanmod_settings.json');
+  const so = path.join(dir, 'config', 'sodium-options.json');
+  const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(loaders.tuneEngine(dir, 'vulkan', { fps: 500 }), null);             // no file yet
+  fs.writeFileSync(vk, JSON.stringify({ windowMode: 0, frameQueueSize: 2 }));
+  fs.writeFileSync(so, JSON.stringify({ advanced: { cpu_render_ahead_limit: 3, enable_memory_tracing: false } }));
+  assert.equal(loaders.tuneEngine(dir, 'vulkan', { fps: 90 }).changed, false);       // slow PC: untouched
+  assert.equal(loaders.tuneEngine(dir, 'vulkan', { fps: 540 }).value, 3);
+  assert.equal(read(vk).frameQueueSize, 3);
+  assert.equal(read(vk).windowMode, 0);                                              // other keys kept
+  assert.equal(loaders.tuneEngine(dir, 'opengl', { fps: 300 }).value, 4);
+  assert.equal(read(so).advanced.enable_memory_tracing, false);
+  assert.equal(loaders.tuneEngine(dir, 'opengl', { fps: 300 }, true).value, 3);      // shaders: back to default
+  assert.equal(loaders.tuneEngine(dir, 'vulkan', { fps: 80 }).value, 2);            // got slow: back
+  fs.writeFileSync(vk, JSON.stringify({ frameQueueSize: 5 }));                       // player's own value
+  assert.equal(loaders.tuneEngine(dir, 'vulkan', { fps: 900 }).changed, false);
+  assert.equal(read(vk).frameQueueSize, 5);
+  assert.equal(loaders.tuneEngine(dir, 'vanilla', { fps: 900 }), null);
+});
+
+test('MoreCulling is in the OpenGL boost set only', () => {
+  const { ENGINE_SETS } = require('../src/main/loaders');
+  assert.ok(ENGINE_SETS.boostGl.some((m) => m.slug === 'moreculling'));
+  assert.ok(!ENGINE_SETS.boost.some((m) => m.slug === 'moreculling'));
+});

@@ -90,9 +90,10 @@ public class ProfileScreen extends Screen {
         Gfx.ring(c, hx, hy, 47 * rp, 48, 0.5f, (t % 9000) / 9000f * 6.2832f, 1.0f, Theme.alpha(0xAAF2F2F2, ha));
         Gfx.ring(c, hx, hy, 42 * rp, 3, 0.2f, -(t % 4000) / 4000f * 6.2832f - (1 - rp) * 5, 1.8f, Theme.alpha(0xCCFFFFFF, ha));
         float yaw = (float) Math.max(-1.1, Math.min(1.1, (mouseX - hx) / 90.0));
-        float pitch = (float) Math.max(-0.2, Math.min(0.7, 0.3 + (hy - mouseY) / 160.0));
+        float pitch = (float) Math.max(-0.45, Math.min(0.75, 0.2 + (mouseY - hy) / 160.0));   // up when the cursor is above
+        float[] look = Head3D.follow(this, yaw, pitch);
         float headIn = Motion.outBack(Motion.p(openedAt, 300, 600));
-        Head3D.draw(c, Textures.skin(), Textures.skinHeight(), hx, hy, 46 * headIn, yaw + (1 - headIn) * 2.5f, pitch, ha);
+        Head3D.draw(c, Textures.skin(), Textures.skinHeight(), hx, hy, 46 * headIn, look[0] + (1 - headIn) * 2.5f, look[1], ha);
         float sc = ((t - openedAt) % 4500) / 1100f;
         if (sc <= 1 && t - openedAt > 900) {
             float sy = hy - 40 + 80 * Motion.inOutCubic(sc), sa = a * (float) Math.sin(sc * Math.PI);

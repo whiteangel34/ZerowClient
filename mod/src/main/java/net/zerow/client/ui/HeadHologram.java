@@ -58,9 +58,11 @@ public class HeadHologram extends ZButton {
         Gfx.ring(c, cx, cy, ringR * 0.72f, 24, 0.5f, spin, 1.0f, 0x55F2F2F2);
 
         // the head itself
+        // looks at the cursor: up when it is above, down when below (positive pitch shows the top of the head)
         float yaw = (float) Math.max(-1.0, Math.min(1.0, (mouseX - cx) / (ringR * 3.0))) * 0.9f + (float) Math.sin(t / 3000.0) * 0.12f;
-        float pitch = (float) Math.max(-0.15, Math.min(0.6, 0.28 + (cy - mouseY) / (ringR * 4.0)));
-        Head3D.draw(c, Textures.skin(), Textures.skinHeight(), cx, cy + bob, size, yaw, pitch, 1f);
+        float pitch = (float) Math.max(-0.45, Math.min(0.7, 0.18 + (mouseY - cy) / (ringR * 4.0)));
+        float[] look = Head3D.follow(this, yaw, pitch);
+        Head3D.draw(c, Textures.skin(), Textures.skinHeight(), cx, cy + bob, size, look[0], look[1], 1f);
 
         // scan line sweeping over the head
         float phase = (t % 3200) / 3200f;
@@ -99,11 +101,16 @@ public class HeadHologram extends ZButton {
 
         // telemetry chips
         Runtime rt = Runtime.getRuntime();
+        int ping = -1;   // on a real server the ping replaces the culling counter
+        if (mc.getNetworkHandler() != null && mc.player != null && !mc.isIntegratedServerRunning()) {
+            var entry = mc.getNetworkHandler().getPlayerListEntry(mc.player.getUuid());
+            if (entry != null) ping = entry.getLatency();
+        }
         String[][] chips = {
                 {"FPS", String.valueOf(mc.getCurrentFps())},
                 {"1% LOW", String.valueOf(Stats.lastLow1)},
                 {"RAM", String.format(Locale.ROOT, "%.1fG", (rt.totalMemory() - rt.freeMemory()) / 1073741824.0)},
-                {"CULLED", String.valueOf(Culling.culledLastSecond())},
+                ping >= 0 ? new String[]{"PING", ping + "ms"} : new String[]{"CULLED", String.valueOf(Culling.culledLastSecond())},
         };
         float chipH = 16, gap = 4;
         float[] widths = new float[chips.length];

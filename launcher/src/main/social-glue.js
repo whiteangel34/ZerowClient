@@ -75,7 +75,10 @@ function createFriends({ BrowserWindow, ipcMain, send, session, config, auth, P,
     if (!n.quiet && !(b && n.kind === 'msg')) {
       send('toast', {
         kind: n.kind === 'invite' || n.kind === 'join-request' ? 'ok' : 'info', text: n.text,
-        action: n.kind === 'invite' ? { label: 'Join', call: 'social:join', arg: n.uuid } : n.kind === 'join-request' ? { label: 'Allow', call: 'social:answer', arg: n.uuid, arg2: true } : null,
+        action: n.kind === 'invite' ? { label: 'Join', call: 'social:join', arg: n.uuid }
+          : n.kind === 'join-request' ? [{ label: 'Allow', call: 'social:answer', arg: n.uuid, arg2: true }, { label: 'Deny', call: 'social:answer', arg: n.uuid, arg2: false, ghost: true }]
+          : n.kind === 'request' ? [{ label: 'Accept', call: 'social:accept', arg: n.uuid, done: `You and ${n.name} are now friends.` }, { label: 'Deny', call: 'social:decline', arg: n.uuid, ghost: true, done: `Declined ${n.name}'s request.` }]
+          : null,
       });
     }
     if (n.kind === 'msg' || n.kind === 'invite' || n.kind === 'request' || n.kind === 'join-request') send('social-badge', n);

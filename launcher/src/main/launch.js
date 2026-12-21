@@ -123,6 +123,7 @@ class GameSession extends EventEmitter {
     // 3. Render engine: Vulkan (VulkanMod) or OpenGL (Sodium, + Iris for shaders), plus the boost mods.
     //    Loaded from the launcher's folder; older versions put Sodium/Iris into mods/, which is cleaned up here.
     let engineFiles = [];
+    let tuneNote = '';
     this.engine = 'vanilla';
     if (inst.loader === 'fabric') {
       await loaders.syncManaged(gameDir, { files: [], skipped: [] }, () => {});
@@ -131,6 +132,8 @@ class GameSession extends EventEmitter {
       this.engine = eng.engine;
       engineFiles = await loaders.ensureEngineFiles(eng.files, (p) => progress({ stage: eng.engine === 'vulkan' ? 'Vulkan engine' : 'Render engine', ...p }));
       loaders.prepareEngineConfigs(gameDir, engineFiles);
+      const tuned = loaders.tuneEngine(gameDir, eng.engine, (inst.engineFps || {})[eng.engine], !!inst.shaders);
+      if (tuned && tuned.changed) tuneNote = `[ZerowClient] ${eng.engine === 'vulkan' ? 'VulkanMod frame queue' : 'Sodium render-ahead'} set to ${tuned.value}`;
       this.emit('engine', { engine: eng.engine, reason: eng.reason, mods: eng.files.map((f) => f.name) });
       if (eng.skipped.length) this.emit('notice', `Skipped: ${eng.skipped.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
     }
@@ -207,6 +210,7 @@ class GameSession extends EventEmitter {
       if (process.env.ZEROW_SOCIAL_TEST === '1') jvm.push('-Dzerow.socialTest=true');   // automated tests only: LAN without Mojang
       if (skinFile) jvm.push(`-Dzerow.skin=${skinFile}`);
       jvm.push(`-Dzerow.account=${acc.type}`, `-Dzerow.playtime=${inst.playtimeMs || 0}`);
+      if (s.gpuFocus === false) jvm.push('-Dzerow.gpuFocus=false');
     }
     const game = [...built.game];
     if (qp && qp.server && !hasQuickPlay(version)) {
@@ -218,6 +222,7 @@ class GameSession extends EventEmitter {
     const argv = [...jvm, version.mainClass, ...game];
     this.log = [];
     this._pushLog(`[ZerowClient] ${exe} ${redact(argv).join(' ')}`);
+    if (tuneNote) this._pushLog(tuneNote);
 
     // 9. Run
     const started = Date.now();
@@ -226,6 +231,12 @@ class GameSession extends EventEmitter {
     if (process.platform === 'linux' && this.engine === 'vulkan' && !env.XDG_SESSION_TYPE) env.XDG_SESSION_TYPE = env.WAYLAND_DISPLAY && !env.DISPLAY ? 'wayland' : 'x11';
     this.proc = spawn(exe, argv, { cwd: gameDir, env, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
     perf.setPriority(this.proc.pid, s.priority);
+    if (s.gpuFocus !== false && process.platform === 'win32') {
+      const pid = this.proc.pid;
+      perf.focusGame(pid).then((r) => this._pushLog(r.ok
+        ? `[ZerowClient] GPU focus: scheduling priority ${r.gpu}, power throttling ${r.noThrottle ? 'off' : 'unchanged'}`
+        : `[ZerowClient] GPU focus not applied: ${r.reason || r.error}`));
+    }
     const logFile = fs.createWriteStream(path.join(ensure(P.logs), `game-${inst.id}.log`));
     const parser = new LogParser((line) => { logFile.write(line + '\n'); this._pushLog(line); });
     const onData = (d) => parser.push(d.toString('utf8'));

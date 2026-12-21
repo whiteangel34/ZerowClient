@@ -399,3 +399,4 @@ button.active .sock .zi { color: #FFFFFF; filter: drop-shadow(0 0 4px rgba(255,2
 .fsend { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--rim); }
 button.busy { opacity: .6; pointer-events: none; }
 .toast button { margin-left: 12px; vertical-align: middle; }
+.toast button + button { margin-left: 6px; }

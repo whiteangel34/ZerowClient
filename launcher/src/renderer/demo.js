@@ -11,7 +11,7 @@ if (!window.zerow) {
   ['b1.7.3', 'b1.6.6'].forEach((id) => versions.push({ id, type: 'old_beta', releaseTime: '2011-07-08T00:00:00Z' }));
   ['a1.2.6', 'rd-132211'].forEach((id) => versions.push({ id, type: 'old_alpha', releaseTime: '2010-12-03T00:00:00Z' }));
   const state = {
-    settings: { ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: false, afterLaunch: 'minimize', showSnapshots: false,
+    settings: { ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: false, gpuFocus: true, afterLaunch: 'minimize', showSnapshots: false,
       occlusionCulling: true, entityDistance: 64, blockEntityDistance: 48, particleLimit: 2000, unfocusedFps: 30, musicWidget: true, clockWidget: true, profileWidget: true, clock24h: true, fxGlass: true, fxBlur: true, fxBloom: true, fxHolo: true,
       msClientId: '', aiModel: 'claude-sonnet-5-5', hasAiKey: true },
     instances: [
@@ -111,5 +111,5 @@ if (!window.zerow) {
     on: (ch, fn) => { (listeners[ch] = listeners[ch] || []).push(fn); return () => {}; },
     pathFor: () => '',
   };
-  setTimeout(() => emit('media', { title: 'Midnight City', artist: 'M83', playing: true, posMs: 83000, durMs: 243000, at: Date.now(), cover: '' }), 600);
+  setTimeout(() => emit('media', { title: 'Midnight City', artist: 'M83', source: 'SoundCloud', playing: true, posMs: 83000, durMs: 243000, at: Date.now(), cover: '' }), 600);
 }

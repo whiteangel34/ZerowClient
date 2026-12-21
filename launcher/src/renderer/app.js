@@ -41,13 +41,21 @@ const S = { state: null, versions: null, vfilter: new Set(['release']), vsearch:
 function toast(text, kind = 'info', action = null) {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = text;
-  if (action) {
+  const actions = Array.isArray(action) ? action : action ? [action] : [];
+  for (const a of actions) {
     const b = document.createElement('button');
-    b.className = 'gold xs'; b.textContent = action.label;
-    b.onclick = async () => { el.remove(); try { const r = await call(action.call, action.arg, action.arg2); if (r && r.name && action.call === 'social:join') toast(r.launching ? `Starting ${r.instance} and joining ${r.name}...` : `Joining ${r.name}'s world...`, 'ok'); } catch { /* shown */ } };
+    b.className = (a.ghost ? 'ghost' : 'gold') + ' xs'; b.textContent = a.label;
+    b.onclick = async () => {
+      el.remove();
+      try {
+        const r = await call(a.call, a.arg, a.arg2);
+        if (r && r.name && a.call === 'social:join') toast(r.launching ? `Starting ${r.instance} and joining ${r.name}...` : `Joining ${r.name}'s world...`, 'ok');
+        else if (a.done) toast(a.done, 'ok');
+      } catch { /* shown */ }
+    };
     el.appendChild(b);
   }
-  const life = action ? 15000 : kind === 'error' ? 7000 : 3800;
+  const life = actions.length ? 30000 : kind === 'error' ? 7000 : 3800;
   el.style.setProperty('--life', life + 'ms');
   $('#toasts').appendChild(el);
   setTimeout(() => { el.classList.add('zout'); setTimeout(() => el.remove(), 360); }, life);
@@ -106,7 +114,7 @@ function renderPlay() {
   $('#heroMeta').innerHTML = [`Minecraft ${esc(inst.version)}`, inst.loader === 'fabric' ? 'Fabric' : 'Vanilla', `played ${fmtPlay(inst.playtimeMs)}`, `last ${ago(inst.lastPlayed)}`]
     .map(esc).join('<span class="dotsep">·</span>');
   const chips = [
-    ['GPU ROUTING', s.gpuRouting], [`JAVA ${s.ramMode === 'auto' ? 'AUTO RAM' : (s.ramMB / 1024).toFixed(1) + ' GB'}`, true], [s.gc === 'zgc' ? 'ZGC' : 'G1 TUNED', true],
+    ['GPU ROUTING', s.gpuRouting], ['GPU FOCUS', s.gpuFocus !== false], [`JAVA ${s.ramMode === 'auto' ? 'AUTO RAM' : (s.ramMB / 1024).toFixed(1) + ' GB'}`, true], [s.gc === 'zgc' ? 'ZGC' : 'G1 TUNED', true],
     ['ZEROW ENGINE', zerowOk(inst)], ['IN-GAME UI', zerowOk(inst)], ['SHADERS', inst.shaders],
   ];
   if (inst.loader === 'fabric') chips.splice(3, 0, [inst.shaders || inst.engine === 'opengl' || inst.vulkanFailed ? 'OPENGL · SODIUM' : inst.engine === 'vulkan' ? 'VULKAN' : 'AUTO ENGINE', true]);
@@ -187,7 +195,7 @@ function renderMedia() {
   const m = mediaState;
   $('#nowPlaying').hidden = !(m && m.title);
   if (!m || !m.title) return;
-  $('#npTitle').textContent = m.title; $('#npArtist').textContent = m.artist;
+  $('#npTitle').textContent = m.title; $('#npArtist').textContent = m.source ? `${m.artist || ''}${m.artist ? ' · ' : ''}${m.source}` : m.artist;
   $('#npCover').src = m.cover ? 'data:image/png;base64,' + m.cover : 'assets/icon.png';
   const pos = m.playing ? m.posMs + (Date.now() - m.at) : m.posMs;
   $('#npFill').style.width = (m.durMs ? Math.min(100, (pos / m.durMs) * 100) : 0) + '%';

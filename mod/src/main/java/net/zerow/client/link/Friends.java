@@ -126,7 +126,7 @@ public final class Friends {
         String hint = switch (kind) {
             case "invite" -> inWorld() ? "Pause → Friends to join" : "Open Friends to join";
             case "join-request" -> "Pause → Friends to allow";
-            case "request" -> "Open Friends to accept";
+            case "request" -> "Press Esc to accept or deny";
             default -> "";
         };
         FriendToast.show(kind, str(m, "uuid"), title, hint.isEmpty() ? text : text + "\n" + hint);

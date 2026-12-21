@@ -9,7 +9,7 @@ const ZEROW_MOD_VERSIONS = ['1.21.11'];
 
 const DEFAULTS = {
   settings: {
-    ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: true,
+    ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: true, gpuFocus: true,
     afterLaunch: 'minimize', showSnapshots: false, showOld: false,
     windowW: 0, windowH: 0,
     msClientId: '',

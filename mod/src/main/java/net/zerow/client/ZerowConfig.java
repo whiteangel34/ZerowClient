@@ -13,6 +13,10 @@ import java.nio.file.Path;
 /** Zerow settings. Saved in config/zerow.json; the launcher can push changes live through the bridge. */
 public final class ZerowConfig {
     public boolean occlusionCulling = true;
+    public boolean fastRoute = true;
+    public boolean framePacing = true;   // even frame times when FPS is capped
+    public boolean smoothMenus = true;   // menus at the monitor's refresh rate instead of 60
+    public boolean smoothScroll = true;  // lists glide instead of jumping   // connect through the server address that answers fastest
     public int entityDistance = 64;
     public int blockEntityDistance = 48;
     public int particleLimit = 2000;
@@ -25,7 +29,8 @@ public final class ZerowConfig {
     public boolean fxGlass = true;     // frosted glass panels over a GPU blur of the scene
     public boolean fxBlur = true;      // Zerow's blur instead of Minecraft's menu blur (all menus)
     public boolean fxBloom = true;     // glow on bright UI in Zerow screens
-    public boolean fxHolo = true;      // holographic 3D heads
+    public boolean fxHolo = true;
+    public boolean vanillaSkin = true; // Zerow look for Minecraft's own menus      // holographic 3D heads
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("zerow.json");
@@ -52,6 +57,10 @@ public final class ZerowConfig {
     /** Applies the keys the launcher sent (unknown keys are ignored). */
     public void apply(JsonObject s) {
         if (s.has("occlusionCulling")) occlusionCulling = s.get("occlusionCulling").getAsBoolean();
+        if (s.has("fastRoute")) fastRoute = s.get("fastRoute").getAsBoolean();
+        if (s.has("framePacing")) framePacing = s.get("framePacing").getAsBoolean();
+        if (s.has("smoothMenus")) smoothMenus = s.get("smoothMenus").getAsBoolean();
+        if (s.has("smoothScroll")) smoothScroll = s.get("smoothScroll").getAsBoolean();
         if (s.has("entityDistance")) entityDistance = s.get("entityDistance").getAsInt();
         if (s.has("blockEntityDistance")) blockEntityDistance = s.get("blockEntityDistance").getAsInt();
         if (s.has("particleLimit")) particleLimit = s.get("particleLimit").getAsInt();
@@ -65,6 +74,7 @@ public final class ZerowConfig {
         if (s.has("fxBlur")) fxBlur = s.get("fxBlur").getAsBoolean();
         if (s.has("fxBloom")) fxBloom = s.get("fxBloom").getAsBoolean();
         if (s.has("fxHolo")) fxHolo = s.get("fxHolo").getAsBoolean();
+        if (s.has("vanillaSkin")) vanillaSkin = s.get("vanillaSkin").getAsBoolean();
         clamp();
         save();
     }

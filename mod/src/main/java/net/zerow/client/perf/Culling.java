@@ -67,7 +67,7 @@ public final class Culling {
         if (!cfg.occlusionCulling || d2 < ALWAYS_DRAW * ALWAYS_DRAW) return false;
 
         long key = e.getId();
-        if (!visibleCached(key, mc.world, camX, camY, camZ, box)) { culled++; return true; }
+        if (!visibleCached(key, mc.world, camX, camY, camZ, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)) { culled++; return true; }
         return false;
     }
 
@@ -85,41 +85,41 @@ public final class Culling {
         if (!cfg.occlusionCulling || d2 < ALWAYS_DRAW * ALWAYS_DRAW) return false;
 
         long key = p.asLong() ^ 0x5DEECE66DL << 32; // separate key space from entity ids
-        if (!visibleCached(key, mc.world, cam.x, cam.y, cam.z, new Box(p))) { culled++; return true; }
+        int x = p.getX(), y = p.getY(), z = p.getZ();
+        if (!visibleCached(key, mc.world, cam.x, cam.y, cam.z, x, y, z, x + 1, y + 1, z + 1)) { culled++; return true; }
         return false;
     }
 
     // ------------------------------------------------------------------ occlusion
-    private static boolean visibleCached(long key, ClientWorld world, double cx, double cy, double cz, Box box) {
+    private static boolean visibleCached(long key, ClientWorld world, double cx, double cy, double cz,
+                                         double x0, double y0, double z0, double x1, double y1, double z1) {
         long v = cache.getOrDefault(key, -1L);
         if (v >= 0) {
             long at = v >>> 1;
             // stagger rechecks by key so not everything is traced in the same frame
             if (frame - at < RECHECK_FRAMES + (key & 1)) return (v & 1) == 1;
         }
-        boolean vis = traceVisible(world, cx, cy, cz, box);
+        boolean vis = traceVisible(world, cx, cy, cz, x0, y0, z0, x1, y1, z1);
         cache.put(key, (frame << 1) | (vis ? 1 : 0));
         return vis;
     }
 
-    private static boolean traceVisible(ClientWorld world, double cx, double cy, double cz, Box b) {
+    private static boolean traceVisible(ClientWorld world, double cx, double cy, double cz,
+                                        double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
         // If the camera itself is inside a solid block (spectator), don't try.
         if (opaque(world, MathHelper.floor(cx), MathHelper.floor(cy), MathHelper.floor(cz))) return true;
-        double mx = (b.minX + b.maxX) / 2, my = (b.minY + b.maxY) / 2, mz = (b.minZ + b.maxZ) / 2;
+        double mx = (minX + maxX) / 2, my = (minY + maxY) / 2, mz = (minZ + maxZ) / 2;
         // sideways vector (perpendicular to the view direction, horizontal)
         double vx = mx - cx, vz = mz - cz;
         double len = Math.sqrt(vx * vx + vz * vz);
         double sx = len > 1e-4 ? -vz / len : 1, sz = len > 1e-4 ? vx / len : 0;
-        double hw = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 * 0.95;
-        double[][] pts = {
-                {mx, my, mz},
-                {mx, b.maxY - 0.05, mz},
-                {mx + sx * hw, my, mz + sz * hw},
-                {mx - sx * hw, my, mz - sz * hw},
-                {mx, b.minY + 0.05, mz},
-        };
-        for (double[] t : pts) if (clear(world, cx, cy, cz, t[0], t[1], t[2])) return true;
-        return false;
+        double hw = Math.max(maxX - minX, maxZ - minZ) / 2 * 0.95;
+        // centre, top, both sides, bottom - stops at the first point that can be seen (no allocations)
+        return clear(world, cx, cy, cz, mx, my, mz)
+                || clear(world, cx, cy, cz, mx, maxY - 0.05, mz)
+                || clear(world, cx, cy, cz, mx + sx * hw, my, mz + sz * hw)
+                || clear(world, cx, cy, cz, mx - sx * hw, my, mz - sz * hw)
+                || clear(world, cx, cy, cz, mx, minY + 0.05, mz);
     }
 
     /** Amanatides-Woo voxel walk from (x0,y0,z0) to (x1,y1,z1); false if an opaque cube is in between. */

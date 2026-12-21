@@ -110,7 +110,10 @@ const ENGINE_SETS = {
     { slug: 'krypton', name: 'Krypton' },                    // faster network stack (servers)
     { slug: 'moonrise-opt', name: 'Moonrise' },              // Paper's chunk system + lighting for singleplayer: smoother loading
   ],
-  boostGl: [{ slug: 'immediatelyfast', name: 'ImmediatelyFast' }],
+  boostGl: [
+    { slug: 'immediatelyfast', name: 'ImmediatelyFast' },
+    { slug: 'moreculling', name: 'MoreCulling' },            // skips block faces you can't see (leaves, glass, item frames)
+  ],
 };
 
 // mods in the player's own folder that decide the engine for us
@@ -197,6 +200,8 @@ async function resolveSet(list, gameVersion) {
     if (!v) { skipped.push({ name: displayName, reason: `no build for ${gameVersion}` }); return; }
     done.add(v.project_id);
     const f = v.files.find((x) => x.primary) || v.files[0];
+    // dependencies arrive as bare project ids: show the file's name instead ("cloth-config", not "9s6osm5g")
+    if (displayName === idOrSlug && /^[A-Za-z0-9]{8}$/.test(idOrSlug)) displayName = f.filename.replace(/\.jar$/i, '').replace(/[-_+]v?\d.*$/, '') || idOrSlug;
     files.set(v.project_id, { project: v.project_id, slug: idOrSlug, name: displayName, filename: f.filename, url: f.url, sha512: f.hashes.sha512, size: f.size });
     for (const d of v.dependencies || []) if (d.dependency_type === 'required' && d.project_id) await add(d.project_id, d.project_id);
   }
@@ -244,6 +249,38 @@ function prepareEngineConfigs(gameDir, filePaths) {
   } catch { /* the mod writes its own default */ }
 }
 
+/**
+ * Throughput tuning for fast PCs. Both engines limit how many frames the CPU may
+ * prepare ahead of the GPU. One more frame in flight lets CPU and GPU overlap better
+ * (higher FPS) at the cost of one extra frame of input delay - nothing at 240+ FPS
+ * (+4 ms at most), noticeable at 60 FPS. So it is only switched on where this PC
+ * really runs the engine at 240+ FPS without shaders, and switched back below 120.
+ * Values the player changed in the engine's own menu are never touched.
+ */
+const TUNE = {
+  vulkan: { file: 'vulkanmod_settings.json', path: ['frameQueueSize'], base: 2, fast: 3 },
+  opengl: { file: 'sodium-options.json', path: ['advanced', 'cpu_render_ahead_limit'], base: 3, fast: 4 },
+};
+function tuneEngine(gameDir, engine, measured, shaders = false) {
+  const t = TUNE[engine];
+  if (!t) return null;
+  const file = path.join(gameDir, 'config', t.file);
+  if (!fs.existsSync(file)) return null;                       // the engine writes it on its first start
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  const parent = t.path.slice(0, -1).reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), cfg);
+  const key = t.path[t.path.length - 1];
+  if (!parent || typeof parent[key] !== 'number') return null;
+  const fps = measured && measured.fps ? measured.fps : 0;
+  let want = null;
+  if (!shaders && fps >= 240 && parent[key] === t.base) want = t.fast;
+  else if ((shaders || (fps > 0 && fps < 120)) && parent[key] === t.fast) want = t.base;
+  if (want == null) return { value: parent[key], changed: false };
+  parent[key] = want;
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  return { value: want, changed: true };
+}
+
 /** Downloads engine files into the launcher's shared folder; returns their paths. */
 async function ensureEngineFiles(files, progress) {
   const dir = ensure(path.join(P.root, 'engine-mods'));
@@ -257,4 +294,4 @@ function managedMods(gameDir) {
 }
 
 module.exports = { fabricGameVersions, installFabric, SHADER_SUPPORT, resolveShaderSupport, syncManaged, managedMods, modrinthVersion,
-  ENGINE_SETS, pickEngine, resolveEngine, ensureEngineFiles, prepareEngineConfigs, vulkanAvailable, ownRenderer, measuredChoice, measureSession };
+  ENGINE_SETS, pickEngine, resolveEngine, ensureEngineFiles, prepareEngineConfigs, tuneEngine, TUNE, vulkanAvailable, ownRenderer, measuredChoice, measureSession };
