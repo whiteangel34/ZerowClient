@@ -54,6 +54,8 @@ public final class Route {
      * address, nothing answered, or the host is a literal IP).
      */
     public static InetAddress fastest(String host, int port, InetAddress current) {
+        // private connection: testing the server's addresses directly would show it your IP
+        if (net.zerow.client.net.PrivateConnection.enabled()) return null;
         if (!ZerowConfig.INSTANCE.fastRoute || host == null || host.isEmpty() || isLiteral(host)) return null;
         String key = host.toLowerCase(Locale.ROOT) + ":" + port;
         Choice cached = CACHE.get(key);

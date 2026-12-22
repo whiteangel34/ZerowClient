@@ -9,6 +9,8 @@ const mc = require('./minecraft');
 const java = require('./java');
 const loaders = require('./loaders');
 const perf = require('./perf');
+const privacy = require('./privacy');
+const proxy = require('./proxy');
 const config = require('./config');
 const net = require('./net');
 const { Bridge } = require('./bridge');
@@ -76,6 +78,18 @@ function hasQuickPlay(version) {
 }
 
 // ------------------------------------------------------------------ the session
+/**
+ * What may go into the launcher's log file on disk: null drops the line.
+ * Chat lines ([CHAT], whispers) never get saved; session tokens and access tokens are masked.
+ */
+function privateLine(line) {
+  if (/\[CHAT\]|\[System\] \[CHAT\]|whispers to you|^\s*<[^>]{1,16}> /.test(line)) return null;
+  return line
+    .replace(/(--accessToken\s+|--session\s+|accessToken[=:]\s*)\S+/gi, '$1<hidden>')
+    .replace(/token:[\w.-]{20,}(:[0-9a-f]{32})?/g, 'token:<hidden>')
+    .replace(/eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '<jwt hidden>');
+}
+
 class GameSession extends EventEmitter {
   constructor() {
     super();
@@ -124,6 +138,10 @@ class GameSession extends EventEmitter {
     const s = cfg.settings;
     const inst = config.instance(opts.instanceId);
     if (!inst) throw new Error('Profile not found.');
+    // private connection: only ZerowClient's own mod can send server connections through the proxy,
+    // so other versions are not started at all (a silent direct connection would show the real IP)
+    const priv = proxy.fromSettings(s);
+    if (priv && !config.zerowModSupported(inst)) throw new Error('Private connection is on, but only ZerowClient on 1.21.11 (Fabric) can hide your IP from servers. Switch to that version, or turn Private connection off in Settings → Privacy to play this one.');
     const acc = opts.account;
     const gameDir = ensure(P.instanceDir(inst.id));
 
@@ -164,6 +182,7 @@ class GameSession extends EventEmitter {
     const legacyDir = mc.materializeLegacyAssets(assets.index, assets.id, gameDir);
     const presetValues = inst.preset && perf.PRESETS[inst.preset] ? perf.PRESETS[inst.preset] : {};
     perf.applyOptions(gameDir, { ...presetValues, ...(inst.options || {}) });
+    privacy.applyGameOptions(gameDir, s);
 
     // 5. Machine-level boosts
     if (s.gpuRouting) await perf.routeToDedicatedGpu([java.javaExe(runtime.home, false), java.javaExe(runtime.home, true)]);
@@ -230,8 +249,12 @@ class GameSession extends EventEmitter {
       if (skinFile) jvm.push(`-Dzerow.skin=${skinFile}`);
       jvm.push(`-Dzerow.account=${acc.type}`, `-Dzerow.playtime=${inst.playtimeMs || 0}`);
       if (s.gpuFocus === false) jvm.push('-Dzerow.gpuFocus=false');
+      if (priv) jvm.push(`-Dzerow.proxy=${priv.host.includes(':') ? `[${priv.host}]` : priv.host}:${priv.port}`);
+      if (priv && process.env.ZEROW_PROXY_TEST === '1') jvm.push('-Dzerow.proxy.all=true');   // automated tests only: local servers too
     }
     const game = [...built.game];
+    // Minecraft's own downloads (server resource packs, skins) through the same proxy
+    if (priv) game.push('--proxyHost', priv.host, '--proxyPort', String(priv.port));
     if (qp && qp.server && !hasQuickPlay(version)) {
       const [host, port] = qp.server.split(':');
       game.push('--server', host, '--port', port || '25565');
@@ -247,8 +270,12 @@ class GameSession extends EventEmitter {
     const started = Date.now();
     // VulkanMod picks its window system from XDG_SESSION_TYPE on Linux; without it, it fails to open a window.
     const env = { ...process.env };
+    // private connection login: in the environment, not on the command line (which ends up in crash reports)
+    delete env.ZEROW_PROXY_USER; delete env.ZEROW_PROXY_PASS;
+    if (priv) { env.ZEROW_PROXY_USER = priv.user; env.ZEROW_PROXY_PASS = priv.pass; }
     if (process.platform === 'linux' && this.engine === 'vulkan' && !env.XDG_SESSION_TYPE) env.XDG_SESSION_TYPE = env.WAYLAND_DISPLAY && !env.DISPLAY ? 'wayland' : 'x11';
     this.proc = spawn(exe, argv, { cwd: gameDir, env, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    this.runningInstance = inst.id;
     if (!this.proc.pid) {
       // Java could not be started at all (missing, or blocked/quarantined by antivirus): undo and explain
       const err = await new Promise((r) => this.proc.once('error', r));
@@ -267,7 +294,12 @@ class GameSession extends EventEmitter {
     }
     const logFile = fs.createWriteStream(path.join(ensure(P.logs), `game-${inst.id}.log`));
     logFile.on('error', () => { /* log file locked or disk full: the game keeps running, the in-app log still works */ });
-    const parser = new LogParser((line) => { logFile.write(line + '\n'); this._pushLog(line); });
+    const parser = new LogParser((line) => {
+      // the saved copy leaves out chat (private messages from servers) and anything token-like
+      const priv = privateLine(line);
+      if (priv !== null) logFile.write(priv + '\n');
+      this._pushLog(line);
+    });
     const onData = (d) => parser.push(d.toString('utf8'));
     this.proc.stdout.on('data', onData);
     this.proc.stderr.on('data', onData);
@@ -326,4 +358,4 @@ function redact(argv) {
   return argv.map((a, i) => (argv[i - 1] === '--accessToken' || /^-Dzerow\.bridge=/.test(a) ? (a.startsWith('-D') ? '-Dzerow.bridge=<hidden>' : '<hidden>') : a));
 }
 
-module.exports = { GameSession, LogParser, buildArgs, substitute, hasQuickPlay, zerowModJar, redact };
+module.exports = { privateLine, GameSession, LogParser, buildArgs, substitute, hasQuickPlay, zerowModJar, redact };

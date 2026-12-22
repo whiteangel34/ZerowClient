@@ -11,9 +11,9 @@ if (!window.zerow) {
   ['b1.7.3', 'b1.6.6'].forEach((id) => versions.push({ id, type: 'old_beta', releaseTime: '2011-07-08T00:00:00Z' }));
   ['a1.2.6', 'rd-132211'].forEach((id) => versions.push({ id, type: 'old_alpha', releaseTime: '2010-12-03T00:00:00Z' }));
   const state = {
-    settings: { ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: false, gpuFocus: true, afterLaunch: 'minimize', showSnapshots: false,
+    settings: { ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: false, gpuFocus: true, hideFromServerLists: true, guardPacks: true, guardTransfers: true, guardLinks: true, cleanOldLogs: true, afterLaunch: 'minimize', showSnapshots: false,
       occlusionCulling: true, entityDistance: 64, blockEntityDistance: 48, particleLimit: 2000, unfocusedFps: 30, musicWidget: true, clockWidget: true, profileWidget: true, clock24h: true, fxGlass: true, fxBlur: true, fxBloom: true, fxHolo: true,
-      msClientId: '', aiModel: 'claude-sonnet-5-5', hasAiKey: true },
+      msClientId: '', aiModel: 'claude-sonnet-5-5', hasAiKey: true, privateConnection: false, proxyHost: '', proxyPort: 1080, proxyUser: '', hasProxyPass: false },
     instances: [
       { id: 'zerow-main', name: 'Zerow', version: '1.21.11', loader: 'fabric', shaders: false, preset: 'balanced', options: { renderDistance: 12, simulationDistance: 8, maxFps: 260, fov: 70, enableVsync: false }, playtimeMs: 49 * 3600e3 + 12 * 60e3, lastPlayed: Date.now() - 2 * 3600e3 },
       { id: 'pvp', name: 'PvP 1.8.9', version: '1.8.9', loader: 'vanilla', shaders: false, preset: 'competitive', options: {}, playtimeMs: 7 * 3600e3, lastPlayed: Date.now() - 4 * 86400e3 },
@@ -52,7 +52,7 @@ if (!window.zerow) {
     'social:state': () => {
       const now = Date.now();
       return {
-        enabled: true, ready: true, reason: '', me: { uuid: 'me', name: 'TomboyHunters' }, online: 3,
+        enabled: true, ready: true, reason: '', me: { uuid: 'me', name: 'TomboyHunters' }, online: 3, allowRequests: true, shareActivity: true,
         friends: [
           { uuid: 'a1', name: 'Nimlot', online: true, status: { app: 'game', where: 'hosting', world: 'Hungergames Map', version: '1.21.11', joinable: true }, unread: 2, last: { text: 'come join', at: now, mine: false }, invite: { world: 'Hungergames Map', version: '1.21.11' }, skin: null },
           { uuid: 'a2', name: 'Steve_Builds', online: true, status: { app: 'game', where: 'server', server: 'play.zerow.net', version: '1.21.11' }, unread: 0, last: null, invite: null, skin: null },
@@ -71,7 +71,7 @@ if (!window.zerow) {
       { id: '4', from: 'a1', text: 'come join', at: Date.now() - 30000 },
     ] : [],
     'social:invite': () => ({ name: 'Nimlot' }), 'social:join': () => ({ joined: true, name: 'Nimlot', world: 'Hungergames Map' }),
-    'social:add': (n) => ({ name: n }), 'social:accept': () => ({ name: 'Kai_77' }), 'social:open': () => null,
+    'social:add': (n) => ({ name: n }), 'social:accept': () => ({ name: 'Kai_77' }), 'social:open': () => null, 'social:allowRequests': () => null, 'social:shareActivity': () => null, 'privacy:wipeLogs': () => 3, 'proxy:setPassword': () => true, 'proxy:test': () => ({ ok: true, ip: '185.65.135.42' }), 'privacy:wipeChats': () => 12,
     'perf:max': () => { Object.assign(state.settings, { gpuRouting: true, powerBoost: true }); return { changes: ['High performance power plan'] }; },
     'engine:preview': (id) => {
       const i = state.instances.find((x) => x.id === id) || {};

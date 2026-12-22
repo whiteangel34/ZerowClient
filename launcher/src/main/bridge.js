@@ -30,7 +30,7 @@ class Bridge extends EventEmitter {
     const timer = setTimeout(() => { if (!authed) sock.destroy(); }, 5000);
     sock.on('data', (chunk) => {
       buf += chunk;
-      if (buf.length > 4 * 1024 * 1024) { sock.destroy(); return; }
+      if (buf.length > (authed ? 4 * 1024 * 1024 : 8192)) { sock.destroy(); return; }   // nothing big before the token
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);

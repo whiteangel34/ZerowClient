@@ -1,9 +1,12 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { P, ensure } = require('./paths');
+const secure = require('./secure-store');
+const privacy = require('./privacy');
+const proxy = require('./proxy');
 const config = require('./config');
 const mc = require('./minecraft');
 const net = require('./net');
@@ -20,6 +23,8 @@ const { createFriends } = require('./social-glue');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 // a second start only brings the open window to the front ('second-instance' below): it must not
 // start its own media watcher, friends connection or power-plan restore before quitting
+// privacy: Chromium keeps no disk cache of pages and images (skins etc.) in the launcher's app data
+app.commandLine.appendSwitch('disable-http-cache');
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.exit(0);
 
@@ -64,6 +69,7 @@ app.whenReady().then(() => {
   if (!primary) return;
   // a power plan left on High performance by a session the launcher did not see end
   perf.restorePowerPlan().catch(() => {});
+  if (config.load().settings.cleanOldLogs !== false) setTimeout(() => privacy.cleanupLogs(), 15000);
   ensure(P.root);
   createWindow();
   media.start();
@@ -112,6 +118,8 @@ session.on('started', (info) => {
 session.on('bridge-connected', () => {
   const s = config.load().settings;
   session.bridge.send({ type: 'config', settings: pick(s, Object.keys(GAME_OWNED)) });
+  // proxy login for the game: over the local link only, never on the command line
+  try { const pr = proxy.fromSettings(s); if (pr) session.bridge.send({ type: 'proxy', user: pr.user, pass: pr.pass }); } catch { /* checked at launch */ }
   if (media.state) session.bridge.send({ type: 'media', ...pick(media.state, ['title', 'artist', 'source', 'playing', 'posMs', 'durMs']), cover: media.state.cover || '' });
   send('game-state', { running: true, bridge: true });
   friends.onBridgeConnected();
@@ -119,7 +127,7 @@ session.on('bridge-connected', () => {
 // Settings the player changed in game: the launcher keeps them (otherwise the next start would undo them)
 const GAME_OWNED = { occlusionCulling: 'boolean', entityDistance: 'number', blockEntityDistance: 'number', particleLimit: 'number',
   unfocusedFps: 'number', musicWidget: 'boolean', clockWidget: 'boolean', profileWidget: 'boolean', clock24h: 'boolean',
-  fxGlass: 'boolean', fxBlur: 'boolean', fxBloom: 'boolean', fxHolo: 'boolean' };
+  fxGlass: 'boolean', fxBlur: 'boolean', fxBloom: 'boolean', fxHolo: 'boolean', guardPacks: 'boolean', guardTransfers: 'boolean', guardLinks: 'boolean' };
 session.on('bridge', (m) => {
   if (m.type === 'settings' && m.settings && typeof m.settings === 'object') {
     const patch = {};
@@ -226,7 +234,7 @@ handle('win', (action) => {
 
 handle('state', async () => {
   const cfg = config.load();
-  return { settings: { ...cfg.settings, anthropicKey: undefined, hasAiKey: !!readAiKey() }, instances: cfg.instances, selected: cfg.selected,
+  return { settings: { ...cfg.settings, anthropicKey: undefined, hasAiKey: !!readAiKey(), hasProxyPass: !!proxy.getPassword() }, instances: cfg.instances, selected: cfg.selected,
     accounts: auth.listAccounts(), running: session.running, system: { ramMB: Math.floor(os.totalmem() / 1048576), cpus: os.cpus().length, cpu: (os.cpus()[0] || {}).model, platform: process.platform },
     zerowVersions: config.ZEROW_MOD_VERSIONS, media: media.state };
 });
@@ -248,6 +256,19 @@ handle('settings:set', (patch) => {
 handle('instance:save', (inst) => config.upsertInstance(inst));
 handle('instance:remove', (id) => config.removeInstance(id));
 handle('instance:select', (id) => config.select(id));
+handle('privacy:wipeLogs', () => {
+  const id = session.running ? session.runningInstance : '';
+  const keep = id ? [path.join(P.logs, `game-${id}.log`), path.join(P.instanceDir(id), 'logs', 'latest.log')] : [];
+  return privacy.cleanupLogs({ all: true, keep });
+});
+handle('privacy:wipeChats', () => social.clearChats());
+handle('proxy:setPassword', (pass) => { proxy.setPassword(pass); return !!pass; });
+handle('proxy:hasPassword', () => !!proxy.getPassword());
+handle('proxy:test', async () => {
+  const s = config.load().settings;
+  const pr = proxy.fromSettings({ ...s, privateConnection: true });
+  try { return await proxy.test(pr); } catch (e) { return { ok: false, error: e.message }; }
+});
 handle('data:openFolder', () => shell.openPath(ensure(P.root)));
 const OPEN_FOLDERS = new Set(['', 'mods', 'resourcepacks', 'shaderpacks', 'saves', 'screenshots', 'logs', 'config', 'crash-reports']);
 handle('instance:openFolder', (id, sub) => {
@@ -347,15 +368,19 @@ function liveReload(kind, file) {
 }
 
 // AI doctor
+let aiKeyMem = '';   // used when Windows encryption is unavailable: the key is never written as plain text there
 function readAiKey() {
+  if (aiKeyMem) return aiKeyMem;
   const f = path.join(P.root, 'ai.key');
-  if (!fs.existsSync(f)) return '';
-  try { const raw = fs.readFileSync(f); return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString(); } catch { return ''; }
+  const r = secure.read(f);
+  if (r.text && !r.encrypted && secure.available()) { secure.shred(f); secure.write(f, r.text.trim()); }   // old plain file
+  return (r.text || '').trim();
 }
 handle('ai:setKey', (key) => {
   const f = path.join(P.root, 'ai.key');
-  if (!key) { fs.rmSync(f, { force: true }); return false; }
-  fs.writeFileSync(f, safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(key) : key);
+  if (!key) { aiKeyMem = ''; secure.shred(f); return false; }
+  const k = String(key).trim();
+  aiKeyMem = secure.write(f, k) ? '' : k;
   return true;
 });
 handle('doctor:lastCrash', () => (lastCrash ? strip(lastCrash) : null));

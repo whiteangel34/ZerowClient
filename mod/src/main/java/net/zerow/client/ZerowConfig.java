@@ -32,6 +32,11 @@ public final class ZerowConfig {
     public boolean fxBloom = true;     // glow on bright UI in Zerow screens
     public boolean fxHolo = true;      // holographic 3D heads
     public boolean vanillaSkin = true; // Zerow look for Minecraft's own menus
+    public boolean guardPacks = true;      // ask before a resource pack from another website
+    public boolean guardTransfers = true;  // ask before a server moves you to a server on another site
+    public boolean guardLinks = true;      // red warning on chat links to IP loggers and shorteners
+    public boolean ipGuard = true;         // old all-in-one switch, only read to carry an "off" over
+    public java.util.List<String> trustedHosts = new java.util.ArrayList<>();   // "server-site>other-site" the player allowed
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("zerow.json");
@@ -85,11 +90,16 @@ public final class ZerowConfig {
         if (s.has("fxBloom")) fxBloom = s.get("fxBloom").getAsBoolean();
         if (s.has("fxHolo")) fxHolo = s.get("fxHolo").getAsBoolean();
         if (s.has("vanillaSkin")) vanillaSkin = s.get("vanillaSkin").getAsBoolean();
+        if (s.has("guardPacks")) guardPacks = s.get("guardPacks").getAsBoolean();
+        if (s.has("guardTransfers")) guardTransfers = s.get("guardTransfers").getAsBoolean();
+        if (s.has("guardLinks")) guardLinks = s.get("guardLinks").getAsBoolean();
         clamp();
         write(); // from the launcher: no echo back
     }
 
     private ZerowConfig clamp() {
+        trustedHosts.removeIf(h -> h == null || !(h.startsWith("pack:") || h.startsWith("move:")));   // old shared list
+        if (!ipGuard) { guardPacks = guardTransfers = guardLinks = false; ipGuard = true; }
         entityDistance = Math.max(16, Math.min(512, entityDistance));
         blockEntityDistance = Math.max(16, Math.min(512, blockEntityDistance));
         particleLimit = Math.max(200, Math.min(100000, particleLimit));

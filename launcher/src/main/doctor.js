@@ -258,6 +258,7 @@ const ACTIONS = ['ramPlus', 'ramAuto', 'disableMod', 'disableFile', 'disableShad
 
 function scrub(text) {
   return String(text || '')
+    .split('\n').filter((l) => !/\[CHAT\]|whispers to you/.test(l)).join('\n')     // chat stays on this PC
     .replace(/(--accessToken\s+|--session\s+)\S+/g, '$1<hidden>')
     .replace(/eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, '<token>')
     .replace(/(C:\\Users\\)[^\\\s]+/gi, '$1<user>')

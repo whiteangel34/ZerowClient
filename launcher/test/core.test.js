@@ -209,9 +209,11 @@ test('friends: identity proof is bound to both nonces and both certificate finge
 });
 
 test('friends: peer ids and status are sanitised', () => {
-  assert.strictEqual(socialCore.peerIdOf('069a79f4-44e9-4726-a5be-fca90e38aaf5'), 'zerow-069a79f444e94726a5befca90e38aaf5');
-  assert.strictEqual(socialCore.uuidOfPeer('zerow-069a79f444e94726a5befca90e38aaf5'), '069a79f444e94726a5befca90e38aaf5');
-  assert.strictEqual(socialCore.uuidOfPeer('evil-peer'), null);
+  // broker ids are one-way hashes: same for dashed and plain UUIDs, never contain the UUID
+  const pid = socialCore.peerIdOf('069a79f4-44e9-4726-a5be-fca90e38aaf5');
+  assert.match(pid, /^zerow-[0-9a-f]{32}$/);
+  assert.strictEqual(pid, socialCore.peerIdOf('069a79f444e94726a5befca90e38aaf5'));
+  assert.ok(!pid.includes('069a79f4'));
   const st = socialCore.sanitizeStatus({ where: '<script>', world: 'x'.repeat(500), app: 'game' });
   assert.strictEqual(st.where, 'menu');
   assert.strictEqual(st.world.length, 80);
@@ -369,4 +371,126 @@ test('options changed in game are read back exactly as the profile stores them',
   const s = { renderDistance: 16, simulationDistance: 10, maxFps: 144, enableVsync: true, fov: 95, entityShadows: false, biomeBlendRadius: 0, particles: 2, ao: false, clouds: 'off' };
   perf.applyOptions(dir, s);
   assert.deepEqual(perf.optionsFromFile(dir), { ...s });
+});
+
+// ---------------------------------------------------------------- privacy
+test('secure store: never plain text on Windows, never overwrites a file it cannot decrypt', () => {
+  const secure = require('../src/main/secure-store');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-'));
+  const f = path.join(dir, 'x.bin');
+  // encrypted file, key not available (plain Node): locked, and the friends store will not touch it
+  fs.writeFileSync(f, Buffer.concat([secure.MAGIC, Buffer.from('ciphertext')]));
+  assert.equal(secure.read(f).locked, true);
+  const { Social } = require('../src/main/social');
+  assert.ok(Social);
+  // on Windows without encryption nothing is written at all
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    assert.equal(secure.plainAllowed(), false);
+    assert.equal(secure.write(path.join(dir, 'y.bin'), '{"token":"secret"}'), false);
+    assert.equal(fs.existsSync(path.join(dir, 'y.bin')), false);
+  } finally { Object.defineProperty(process, 'platform', real); }
+  // shred removes the file
+  fs.writeFileSync(path.join(dir, 'z'), 'private');
+  secure.shred(path.join(dir, 'z'));
+  assert.equal(fs.existsSync(path.join(dir, 'z')), false);
+});
+
+test('chat never reaches saved logs or the AI Doctor; tokens are masked', () => {
+  const { privateLine } = require('../src/main/launch');
+  const { scrub } = require('../src/main/doctor');
+  assert.equal(privateLine('[12:00] [Render thread/INFO]: [System] [CHAT] <Bob> my home is ...'), null);
+  assert.equal(privateLine('Bob whispers to you: hi'), null);
+  assert.match(privateLine('--accessToken abcdef123456 --version 1.21.11'), /<hidden>/);
+  assert.equal(privateLine('Connecting to play.example.net, 25565'), 'Connecting to play.example.net, 25565');
+  assert.equal(scrub('x\n[CHAT] <Bob> secret\ny'), 'x\ny');
+});
+
+test('privacy housekeeping: old logs removed, running ones kept, Minecraft privacy options set', () => {
+  const fs = require('fs'), path = require('path');
+  const { P } = require('../src/main/paths');
+  const privacy = require('../src/main/privacy');
+  fs.mkdirSync(P.logs, { recursive: true });
+  const old = path.join(P.logs, 'game-old.log'), fresh = path.join(P.logs, 'game-new.log'), busy = path.join(P.logs, 'game-busy.log');
+  for (const f of [old, fresh, busy]) fs.writeFileSync(f, 'x');
+  const past = (Date.now() - 20 * 24 * 3600 * 1000) / 1000;
+  fs.utimesSync(old, past, past);
+  privacy.cleanupLogs();
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(fs.existsSync(fresh), true);
+  privacy.cleanupLogs({ all: true, keep: [busy] });
+  assert.equal(fs.existsSync(fresh), false);
+  assert.equal(fs.existsSync(busy), true);
+  const g = path.join(P.root, 'privgame');
+  fs.mkdirSync(g, { recursive: true });
+  fs.writeFileSync(path.join(g, 'options.txt'), 'allowServerListing:true\nfov:0.0\n');
+  privacy.applyGameOptions(g, { hideFromServerLists: true });
+  const opts = fs.readFileSync(path.join(g, 'options.txt'), 'utf8');
+  assert.match(opts, /allowServerListing:false/);
+  assert.match(opts, /telemetryOptInExtra:false/);
+  assert.match(opts, /fov:0\.0/);
+});
+
+test('a locked (encrypted, key not ready) accounts file is never overwritten', () => {
+  const fs = require('fs');
+  const { P } = require('../src/main/paths');
+  const secure = require('../src/main/secure-store');
+  const auth = require('../src/main/auth');
+  const before = Buffer.concat([secure.MAGIC, Buffer.from('encrypted accounts')]);
+  fs.writeFileSync(P.accounts, before);
+  auth.addOffline('Somebody');                       // works for this session...
+  assert.ok(fs.readFileSync(P.accounts).equals(before));   // ...but the encrypted file stays as it was
+  fs.rmSync(P.accounts, { force: true });
+});
+
+// ---------------------------------------------------------------- private connection
+test('private connection: SOCKS5 login, the IP servers see, kill switch on unsupported versions', async () => {
+  const net = require('net'), http = require('http');
+  const proxy = require('../src/main/proxy');
+  // tiny SOCKS5 proxy with username/password
+  const socks = net.createServer((c) => {
+    let step = 0, buf = Buffer.alloc(0);
+    c.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      if (step === 0 && buf.length >= 2 + buf[1]) { buf = buf.subarray(2 + buf[1]); c.write(Buffer.from([5, 2])); step = 1; }
+      if (step === 1 && buf.length >= 2 && buf.length >= 3 + buf[1] + buf[2 + buf[1]]) {
+        const u = buf.subarray(2, 2 + buf[1]).toString(), pl = buf[2 + buf[1]], p = buf.subarray(3 + buf[1], 3 + buf[1] + pl).toString();
+        buf = buf.subarray(3 + buf[1] + pl);
+        if (u !== 'me' || p !== 'pw') { c.end(Buffer.from([1, 1])); return; }
+        c.write(Buffer.from([1, 0])); step = 2;
+      }
+      if (step === 2 && buf.length >= 5 && buf.length >= 7 + buf[4]) {
+        const host = buf.subarray(5, 5 + buf[4]).toString(), port = buf.readUInt16BE(5 + buf[4]);
+        buf = Buffer.alloc(0); step = 3;
+        const up = net.connect(port, host === 'localhost' ? '127.0.0.1' : host, () => { c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); c.pipe(up); up.pipe(c); });
+        up.on('error', () => c.destroy());
+      }
+    });
+    c.on('error', () => {});
+  });
+  const echo = http.createServer((q, r) => r.end('198.51.100.9'));
+  await new Promise((r) => socks.listen(0, '127.0.0.1', r));
+  await new Promise((r) => echo.listen(0, '127.0.0.1', r));
+  try {
+    const at = { host: 'localhost', port: echo.address().port };
+    const good = { host: '127.0.0.1', port: socks.address().port, user: 'me', pass: 'pw' };
+    assert.deepEqual(await proxy.test(good, at), { ok: true, ip: '198.51.100.9' });
+    await assert.rejects(proxy.test({ ...good, pass: 'wrong' }, at), /rejected the username or password/);
+    await assert.rejects(proxy.test({ ...good, port: 1 }, at), /Nothing answers|Can't reach/);
+  } finally { socks.close(); echo.close(); }
+  // settings
+  assert.equal(proxy.fromSettings({ privateConnection: false }), null);
+  assert.throws(() => proxy.fromSettings({ privateConnection: true, proxyHost: '', proxyPort: 1080 }), /address/);
+  assert.throws(() => proxy.fromSettings({ privateConnection: true, proxyHost: 'x.example', proxyPort: 0 }), /port/);
+  assert.equal(proxy.fromSettings({ privateConnection: true, proxyHost: 'x.example', proxyPort: 1080, proxyUser: 'u' }).host, 'x.example');
+  // kill switch: a version without ZerowClient's mod is not started at all
+  const config = require('../src/main/config');
+  const { GameSession } = require('../src/main/launch');
+  config.load();
+  config.setSettings({ privateConnection: true, proxyHost: 'proxy.example', proxyPort: 1080 });
+  config.upsertInstance({ id: 'vanilla-test', name: 'Vanilla', version: '1.20.1', loader: 'vanilla' });
+  await assert.rejects(new GameSession().launch({ instanceId: 'vanilla-test', account: { type: 'offline', name: 'x', uuid: '0', accessToken: '0' } }), /only ZerowClient on 1\.21\.11/);
+  config.setSettings({ privateConnection: false });
 });

@@ -9,7 +9,7 @@ const ZEROW_MOD_VERSIONS = ['1.21.11'];
 
 const DEFAULTS = {
   settings: {
-    ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: true, gpuFocus: true,
+    ramMode: 'auto', ramMB: 4096, gc: 'g1', priority: 'above', gpuRouting: true, powerBoost: true, gpuFocus: true, hideFromServerLists: true, guardPacks: true, guardTransfers: true, guardLinks: true, cleanOldLogs: true, privateConnection: false, proxyHost: '', proxyPort: 1080, proxyUser: '',
     afterLaunch: 'minimize', showSnapshots: false, showOld: false,
     windowW: 0, windowH: 0,
     msClientId: '',
@@ -46,6 +46,10 @@ function load() {
       try { fs.copyFileSync(P.config, P.config + '.damaged-' + Date.now()); } catch { /* ignore */ }
     }
   }
+  if (saved.ipGuard === false) {   // the old single switch: keep "off" for all three parts
+    saved.guardPacks = saved.guardTransfers = saved.guardLinks = false;
+  }
+  delete saved.ipGuard;
   cache = merge(DEFAULTS, saved);
   return cache;
 }

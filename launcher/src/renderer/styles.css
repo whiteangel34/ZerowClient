@@ -401,3 +401,9 @@ button.active .sock .zi { color: #FFFFFF; filter: drop-shadow(0 0 4px rgba(255,2
 button.busy { opacity: .6; pointer-events: none; }
 .toast button { margin-left: 12px; vertical-align: middle; }
 .toast button + button { margin-left: 6px; }
+
+/* friends privacy switch */
+.fpriv { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 2px 10px; font-size: 12px; color: var(--dim, #9a9aa2); cursor: pointer; }
+.toggle.sm { transform: scale(.8); transform-origin: right center; }
+
+#proxyResult.bad { color: #ff8a8a; }

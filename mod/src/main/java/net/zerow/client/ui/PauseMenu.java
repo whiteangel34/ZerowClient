@@ -379,6 +379,8 @@ public final class PauseMenu {
         }
     }
 
+    private boolean zerowDirty;
+
     private List<Row> zerowRows() {
         ZerowConfig z = ZerowConfig.INSTANCE;
         List<Row> r = new ArrayList<>();
@@ -394,6 +396,17 @@ public final class PauseMenu {
         r.add(toggle("Bloom glow", () -> z.fxBloom, v -> { z.fxBloom = v; z.save(); }));
         r.add(toggle("Holographic heads", () -> z.fxHolo, v -> { z.fxHolo = v; z.save(); }));
         r.add(toggle("Zerow style for all menus", () -> z.vanillaSkin, v -> { z.vanillaSkin = v; z.save(); }));
+        r.add(header("PRIVACY"));
+        r.add(toggle("Ask before outside packs", () -> z.guardPacks, v -> { z.guardPacks = v; z.save(); }));
+        r.add(toggle("Ask before server moves", () -> z.guardTransfers, v -> { z.guardTransfers = v; z.save(); }));
+        r.add(toggle("Warn about IP loggers", () -> z.guardLinks, v -> { z.guardLinks = v; z.save(); }));
+        if (!z.trustedHosts.isEmpty()) {
+            r.add(button("Forget approved sites (" + z.trustedHosts.size() + ")", Icons.SHIELD, ZButton.Style.GHOST, b -> {
+                z.trustedHosts.clear();
+                z.save();
+                zerowDirty = true;
+            }));
+        }
         r.add(header("BACKGROUND"));
         r.add(slider("FPS when tabbed out", 0, 60, 5, z.unfocusedFps, v -> v == 0 ? "off" : String.valueOf(v), v -> { z.unfocusedFps = v; }, z::save));
         if (Bridge.connected()) {
@@ -465,6 +478,7 @@ public final class PauseMenu {
     /** Called every frame: rebuild the friends tab when the friends state changes. */
     public void tickFriends() {
         if (tab == Tab.FRIENDS && friendsSeen != net.zerow.client.link.Friends.version) { contentAt = Gfx.now() - 10000; buildTab(); }
+        if (zerowDirty) { zerowDirty = false; if (tab == Tab.ZEROW) { contentAt = Gfx.now() - 10000; buildTab(); } }
     }
 
     private void footer(Icons icon, String reloadLabel, Runnable reload, Runnable openFolder) {

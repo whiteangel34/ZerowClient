@@ -9,7 +9,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const os = require('os'), fs = require('fs'), path = require('path'), net = require('net'), crypto = require('crypto');
 const { spawn } = require('child_process');
-const { Social, testVerifier } = require('../src/main/social');
+const { Social, testVerifier, peerIdOf } = require('../src/main/social');
 const { SocialTransport } = require('../src/main/social-transport');
 const { offlineUuid } = require('../src/main/auth');
 
@@ -57,13 +57,23 @@ app.whenReady().then(async () => {
     await A.addFriend('Zerow_Guest');
     await until(() => B.snapshot().incoming.length === 1, 30000, 'request arrives');
     log('friend request arrived:', B.snapshot().incoming[0].name);
+    // privacy: a request is a signed note through the broker - no peer-to-peer connection, so no IPs exchanged
+    if (A.conns.size || B.conns.size) throw new Error('a connection was opened before the request was accepted');
+    log('request arrived without any connection (no IP addresses exchanged)');
     B.accept(B.snapshot().incoming[0].uuid);
     await until(() => A.snapshot().friends.length === 1 && A.snapshot().friends[0].online && B.snapshot().friends[0].online, 30000, 'friends + online');
     log('friends and online on both sides');
+    await until(() => { const ka = A.store.data.friends[B.me.uuid].key; return ka && ka === B.store.data.friends[A.me.uuid].key; }, 10000, 'shared friend key');
+    log('friends share a connection key');
 
     A.setMyStatus({ app: 'game', where: 'singleplayer', world: 'Castle', version: '1.21.11' });
     await until(() => { const f = B.snapshot().friends[0]; return f.status && f.status.world === 'Castle' && f.status.joinable; }, 10000, 'status');
     log('B sees A playing:', JSON.stringify(B.snapshot().friends[0].status));
+    A.setShareActivity(false);
+    await until(() => { const f = B.snapshot().friends[0]; return f.status && !f.status.world && !f.status.joinable; }, 10000, 'activity hidden');
+    log('activity hidden: B only sees that A is in game');
+    A.setShareActivity(true);
+    await until(() => { const f = B.snapshot().friends[0]; return f.status && f.status.world === 'Castle'; }, 10000, 'activity shown again');
 
     const bu = B.snapshot().me.uuid, au = A.snapshot().me.uuid;
     A.sendMessage(bu, 'hey, come join');
@@ -106,11 +116,10 @@ app.whenReady().then(async () => {
     A._onTunnelOpen = (...args) => { origOpen(...args); hostTunnels = [...A.tunnels.values()].filter((t) => t.side === 'host').length; };
     let cOpened = false;
     C.transport.on('open', () => { cOpened = true; });
-    C.transport.connect('zerow-' + au, { kind: 'tunnel', token: 'forged', tid: 'x' });
-    await until(() => cOpened, 20000, 'stranger reaches host');
-    await new Promise((r) => setTimeout(r, 1500));
-    if (hostTunnels !== 0) throw new Error('forged tunnel accepted');
-    log('forged tunnel rejected');
+    C.transport.connect(peerIdOf(au), { kind: 'tunnel', token: 'forged', tid: 'x' });
+    await new Promise((r) => setTimeout(r, 6000));
+    if (cOpened || hostTunnels !== 0) throw new Error('forged tunnel got a connection');
+    log('forged tunnel never answered (no connection, no IP)');
 
     // a friend cannot approve their own join request ("answered" belongs to the host's click)
     A.sentInvites.clear();
@@ -120,6 +129,29 @@ app.whenReady().then(async () => {
     await until(() => A.joinReqs.has(bu), 10000, 'host asked instead of letting B in');
     if (A.tokens.size !== tokensBefore) throw new Error('self-approved join request was accepted');
     log('self-approved join request held for the host');
+
+    // a stranger can neither connect (and learn A's IP) nor fake being a friend
+    let strangerOpened = false;
+    C.transport.on('open', () => { strangerOpened = true; });
+    A.transport.on('open', (e) => { if (e.peerId === peerIdOf(C.me.uuid)) strangerOpened = true; });
+    const now = Date.now();
+    C.transport.connect(peerIdOf(au), { kind: 'control', auth: { ts: now, nonce: crypto.randomBytes(16).toString('hex'), name: 'Zerow_Guest' } });
+    C.transport.connect(peerIdOf(au), { kind: 'control' });
+    await new Promise((r) => setTimeout(r, 8000));
+    if (strangerOpened) throw new Error('a stranger got a connection (and with it the IP address)');
+    log('stranger connection attempts never answered');
+    await C.addFriend('Zerow_Host');
+    await until(() => A.snapshot().incoming.some((r) => r.name === 'Zerow_Stranger'), 20000, 'stranger request as a note');
+    if (strangerOpened || [...A.conns.values()].some((c) => c.peerId === peerIdOf(C.me.uuid))) throw new Error('request from a stranger opened a connection');
+    log('stranger friend request arrived as a note, still no connection');
+    A.decline(A.snapshot().incoming.find((r) => r.name === 'Zerow_Stranger').uuid);
+    A.setAllowRequests(false);
+    C.noteSentAt.clear();
+    await C._sendRequestNote(A.me.uuid, true);
+    await new Promise((r) => setTimeout(r, 3000));
+    if (A.snapshot().incoming.length) throw new Error('request arrived although requests are off / declined');
+    log('declined and requests-off are respected');
+    C.stop();
 
     B.stop();
     await until(() => !A.snapshot().friends[0].online, 60000, 'offline detection');

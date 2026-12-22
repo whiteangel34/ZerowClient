@@ -1,6 +1,6 @@
 'use strict';
 // Microsoft -> Xbox Live -> XSTS -> Minecraft login (device-code flow) and offline accounts.
-// Tokens are encrypted with the OS key store (Windows DPAPI) through Electron's safeStorage.
+// Tokens are encrypted with Windows DPAPI (Electron safeStorage) via secure-store.js - never written as plain text on Windows.
 const fs = require('fs');
 const crypto = require('crypto');
 const { P } = require('./paths');
@@ -9,30 +9,33 @@ const net = require('./net');
 const MS = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const SCOPE = 'XboxLive.signin offline_access';
 
-let safeStorage = null;
-if (process.versions.electron) { try { safeStorage = require('electron').safeStorage; } catch { /* not ready */ } }
+const secure = require('./secure-store');
+
+// Accounts that could not be written encrypted (Windows encryption not ready yet): kept for this
+// session only - login tokens are never written to disk as plain text on Windows.
+let mem = null;
+let locked = false;
 
 function load() {
-  if (!fs.existsSync(P.accounts)) return { active: null, list: [] };
-  let raw;
-  try { raw = fs.readFileSync(P.accounts); } catch { return { active: null, list: [] }; }
-  // encrypted (normal), or plain JSON written while Windows encryption was not available
-  const tries = [];
-  if (safeStorage && safeStorage.isEncryptionAvailable()) tries.push(() => safeStorage.decryptString(raw));
-  tries.push(() => raw.toString('utf8'));
-  for (const t of tries) {
-    try {
-      const store = JSON.parse(t());
-      if (store && Array.isArray(store.list)) return store;
-    } catch { /* next */ }
+  if (mem) return JSON.parse(JSON.stringify(mem));
+  const r = secure.readJson(P.accounts);
+  if (r.locked) { locked = true; return { active: null, list: [] }; }   // encrypted, key not ready: never overwrite
+  if (r.data && Array.isArray(r.data.list)) {
+    if (!r.encrypted && secure.available()) { secure.shred(P.accounts); save(r.data); }   // old plain file: encrypt it now
+    return r.data;
   }
-  // unreadable: keep a copy instead of overwriting it with an empty list on the next save
-  try { fs.copyFileSync(P.accounts, P.accounts + '.unreadable-' + Date.now()); } catch { /* ignore */ }
+  if (r.text != null) {
+    // unreadable: keep a copy instead of overwriting it with an empty list on the next save
+    try { fs.copyFileSync(P.accounts, P.accounts + '.unreadable-' + Date.now()); } catch { /* ignore */ }
+  }
   return { active: null, list: [] };
 }
 function save(store) {
-  const txt = JSON.stringify(store);
-  fs.writeFileSync(P.accounts, safeStorage && safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(txt) : txt);
+  if (locked) {
+    if (secure.read(P.accounts).locked) { mem = store; return; }
+    locked = false;
+  }
+  mem = secure.writeJson(P.accounts, store) ? null : store;
 }
 
 async function postForm(url, data) {

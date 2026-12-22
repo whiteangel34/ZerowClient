@@ -35,6 +35,7 @@ loom {
         client {
             if (project.hasProperty('zerowBridge')) vmArg "-Dzerow.bridge=${project.property('zerowBridge')}"
             if (project.hasProperty('zerowAccount')) vmArg "-Dzerow.account=${project.property('zerowAccount')}"
+            if (project.hasProperty('zerowProxy')) { vmArg "-Dzerow.proxy=${project.property('zerowProxy')}"; vmArg '-Dzerow.proxy.all=true' }
         }
     }
 }

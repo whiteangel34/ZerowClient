@@ -163,6 +163,8 @@ function createFriends({ BrowserWindow, ipcMain, send, session, config, auth, P,
       handle('social:invite', (uuid) => social.invite(uuid));
       handle('social:join', (uuid) => joinFriend(uuid));
       handle('social:open', (on) => social.setOpenToFriends(on));
+      handle('social:allowRequests', (on) => social.setAllowRequests(!!on));
+      handle('social:shareActivity', (on) => social.setShareActivity(!!on));
       handle('social:answer', (uuid, allow) => social.answerJoin(uuid, allow !== false));
       handle('social:restart', () => social.start());
     },

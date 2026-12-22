@@ -163,6 +163,8 @@
         <div class="fme" id="fMe"></div>
         <form class="fadd" id="fAddForm" autocomplete="off"><input id="fAddName" maxlength="16" placeholder="Add a friend by Minecraft name" spellcheck="false"><button class="gold sm" type="submit"><span class="bi" data-icon="addfriend"></span>Add</button></form>
         <div class="fsection" id="fJoinReqs"></div>
+        <label class="fpriv" title="Off: only people you add yourself can become your friends"><span>Allow friend requests</span><div class="toggle sm" id="fAllowReq"></div></label>
+        <label class="fpriv" title="Off: friends only see that you are in game, not which world or server"><span>Show friends what I'm playing</span><div class="toggle sm" id="fShare"></div></label>
         <div class="fsection" id="fRequests"></div>
         <div class="flist" id="fList"></div>
       </div>
@@ -228,6 +230,26 @@
         <p class="note">The rule engine works offline. For deep analysis and chat, add an Anthropic API key (console.anthropic.com). Logs are cleaned of tokens and your Windows user name before they are sent.</p>
         <div class="row"><label>API key <em id="keyState"></em></label><input type="password" id="aiKey" class="field" placeholder="sk-ant-…"><button class="ghost sm" id="saveKey">Save</button></div>
         <div class="row"><label>Model</label><input id="aiModel" class="field" data-setting-text="aiModel"></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="key"></i>Privacy</h3>
+        <p class="note">Your accounts, friends, chats and AI key are encrypted with your Windows login, so other Windows users, other PCs and copied files can't read them. Only friends (and people you asked) ever connect to you directly, so strangers can't see your IP address.</p>
+        <div class="row"><label>Hide me from server player lists<small>Servers leave your name out of the online-player preview in their server list entry.</small></label><div class="toggle" data-setting="hideFromServerLists"></div></div>
+        <div class="row"><label>Ask before packs from other websites<small>A server wants you to download a resource pack hosted on another site. That site would see your IP.</small></label><div class="toggle" data-setting="guardPacks"></div></div>
+        <div class="row"><label>Ask before moving to another server<small>A server tries to send you to a server somewhere else, which would see your IP.</small></label><div class="toggle" data-setting="guardTransfers"></div></div>
+        <div class="row"><label>Warn about IP-logger links<small>Red warning when you click a chat link to an IP logger or a link shortener.</small></label><div class="toggle" data-setting="guardLinks"></div></div>
+        <div class="row"><label>Delete old logs automatically<small>Launcher logs after 14 days, game logs after 30 days. Chat is never written into launcher logs.</small></label><div class="toggle" data-setting="cleanOldLogs"></div></div>
+        <div class="btns"><button class="ghost sm" id="wipeLogs">Delete all logs now</button><button class="ghost danger sm" id="wipeChats">Delete chat history</button></div>
+      </div>
+      <div class="card glass">
+        <h3><i class="sock" data-icon="route"></i>Private connection</h3>
+        <p class="note">Hides your IP address from the servers you join: the game connects through a SOCKS5 proxy, so servers only see the proxy's address. Use the SOCKS5 server of a VPN provider (most offer one) or your own. Kill switch: if the proxy is down, the game refuses to connect instead of connecting directly. Covers joining, the server list and resource-pack downloads on ZerowClient 1.21.11.</p>
+        <div class="row"><label>Private connection<small>Your PC's own worlds, LAN and friends' worlds stay direct. Friends you play with can still see your IP.</small></label><div class="toggle" data-setting="privateConnection"></div></div>
+        <div class="row"><label>Proxy address</label><input id="proxyHost" class="field" data-setting-text="proxyHost" placeholder="e.g. proxy.myvpn.com" spellcheck="false"></div>
+        <div class="row"><label>Port</label><input id="proxyPort" class="field" inputmode="numeric" placeholder="1080"></div>
+        <div class="row"><label>Username</label><input id="proxyUser" class="field" data-setting-text="proxyUser" placeholder="if your proxy needs one" spellcheck="false"></div>
+        <div class="row"><label>Password <em id="proxyPassState"></em></label><input type="password" id="proxyPass" class="field" placeholder="stored encrypted"><button class="ghost sm" id="saveProxyPass">Save</button></div>
+        <div class="row"><label>Check it<small id="proxyResult">Logs in to the proxy and shows the address servers will see.</small></label><button class="ghost sm" id="testProxy">Test</button></div>
       </div>
       <div class="card glass">
         <h3><i class="sock" data-icon="key"></i>Microsoft login setup</h3>

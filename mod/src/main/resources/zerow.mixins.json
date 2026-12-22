@@ -5,6 +5,10 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "BlockEntityRenderManagerMixin",
+    "ClientConnectionProxyMixin",
+    "IpGuardLinkMixin",
+    "IpGuardNetworkMixin",
+    "ServerListPingProxyMixin",
     "ClickableWidgetMixin",
     "DrawContextAccessor",
     "DrawContextMixin",

@@ -555,9 +555,30 @@ function renderSettings() {
   });
   $$('[data-setting-text]').forEach((el) => { el.value = s[el.dataset.settingText] || ''; el.onchange = () => setSetting({ [el.dataset.settingText]: el.value.trim() }); });
   $('#keyState').textContent = s.hasAiKey ? 'saved' : 'not set';
+  $('#proxyPassState').textContent = s.hasProxyPass ? 'saved' : 'not set';
+  if (document.activeElement !== $('#proxyPort')) $('#proxyPort').value = s.proxyPort || '';
 }
 $('#saveKey').addEventListener('click', async () => { await call('ai:setKey', $('#aiKey').value.trim()); $('#aiKey').value = ''; S.state = await call('state'); renderSettings(); toast('Saved.', 'ok'); });
 $('#openData').addEventListener('click', () => call('data:openFolder'));
+$('#proxyPort').addEventListener('change', () => {
+  const v = Number($('#proxyPort').value.trim());
+  if (!Number.isInteger(v) || v < 1 || v > 65535) { toast('The port is a number from 1 to 65535.', 'error'); $('#proxyPort').value = S.state.settings.proxyPort || ''; return; }
+  setSetting({ proxyPort: v });
+});
+$('#saveProxyPass').addEventListener('click', async () => {
+  await call('proxy:setPassword', $('#proxyPass').value);
+  $('#proxyPass').value = '';
+  S.state = await call('state'); renderSettings(); toast('Saved (encrypted).', 'ok');
+});
+$('#testProxy').addEventListener('click', async () => {
+  const out = $('#proxyResult');
+  out.textContent = 'Testing…';
+  try {
+    const r = await call('proxy:test');
+    out.textContent = r.ok ? (r.ip ? `Works. Servers will see ${r.ip} instead of your own IP.` : 'Works: the proxy accepted the login and opened a connection.') : r.error;
+    out.classList.toggle('bad', !r.ok);
+  } catch (e) { out.textContent = e.message; out.classList.add('bad'); }
+});
 $('#offlineBtn').addEventListener('click', () => {
   modal(`<h3>Offline account</h3><p class="note">Works in singleplayer and on servers with online-mode off.</p>
     <div class="row"><label>Name</label><input class="field" id="offName" maxlength="16" placeholder="Steve"></div>
@@ -634,6 +655,7 @@ function renderFriends() {
   $('#friendsBadge').hidden = !total; $('#friendsBadge').textContent = total;
   const off = !s.enabled;
   $('#friendsOff').hidden = !off; $('#friendsOn').hidden = off;
+  if (!off) { $('#fAllowReq').classList.toggle('on', s.allowRequests !== false); $('#fShare').classList.toggle('on', s.shareActivity !== false); }
   if (off) {
     $('#friendsOffText').textContent = s.reason || 'Friends are off.';
     $('#friendsOffAction').hidden = !/Microsoft/.test(s.reason || '');
@@ -720,6 +742,22 @@ $('#page-friends').addEventListener('click', async (e) => {
   } catch { /* toast shown */ }
 });
 
+$('#wipeLogs').addEventListener('click', async () => {
+  try { const n = await call('privacy:wipeLogs'); toast(n ? `Deleted ${n} log file${n === 1 ? '' : 's'}.` : 'No logs to delete.'); } catch (e) { toast(e.message, 'error'); }
+});
+$('#wipeChats').addEventListener('click', () => {
+  modal(`<h3>Delete chat history?</h3><p>Every friend chat on this PC is deleted. Your friends keep their own copy.</p><div class="btns"><button class="ghost sm" id="wcNo">Cancel</button><button class="gold sm danger" id="wcYes">Delete</button></div>`);
+  $('#wcNo').onclick = closeModal;
+  $('#wcYes').onclick = async () => { closeModal(); try { await call('privacy:wipeChats'); F.chats.clear(); toast('Chat history deleted.'); } catch (e) { toast(e.message, 'error'); } };
+});
+$('#fShare').addEventListener('click', async () => {
+  const on = !$('#fShare').classList.contains('on');
+  try { await call('social:shareActivity', on); toast(on ? 'Friends see which world or server you are in.' : 'Friends only see that you are in game.'); } catch (e) { toast(e.message, 'error'); }
+});
+$('#fAllowReq').addEventListener('click', async () => {
+  const on = !$('#fAllowReq').classList.contains('on');
+  try { await call('social:allowRequests', on); toast(on ? 'Anyone can send you friend requests.' : 'Only people you add yourself can become your friends.'); } catch (e) { toast(e.message, 'error'); }
+});
 $('#fAddForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#fAddName').value.trim();

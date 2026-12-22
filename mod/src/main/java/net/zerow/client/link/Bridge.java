@@ -103,6 +103,8 @@ public final class Bridge {
     private static void dispatch(JsonObject m) {
         String type = m.has("type") ? m.get("type").getAsString() : "";
         switch (type) {
+            case "proxy" -> net.zerow.client.net.PrivateConnection.setCredentials(
+                    m.has("user") ? m.get("user").getAsString() : "", m.has("pass") ? m.get("pass").getAsString() : "");
             case "config" -> ZerowConfig.INSTANCE.apply(m.getAsJsonObject("settings"));
             case "media" -> {
                 Media.update(str(m, "title"), str(m, "artist"), str(m, "source"), m.has("playing") && m.get("playing").getAsBoolean(),

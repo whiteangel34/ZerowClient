@@ -17,6 +17,7 @@
  */
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
+const secure = require('./secure-store');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
@@ -24,6 +25,9 @@ const path = require('path');
 const PROTO = 1;
 const AUTH_TIMEOUT = 25000;
 const POLL_MS = 20000;
+const NOTE_RESEND = 5 * 60 * 1000;           // how often an unanswered friend request is sent again
+const PROOF_WINDOW = 2 * 60 * 1000;          // a signed request / connection offer is valid this long
+const DECLINE_TTL = 30 * 24 * 3600 * 1000;   // declined: their requests are ignored for 30 days
 const TOKEN_TTL = 10 * 60 * 1000;
 const INVITE_TTL = 15 * 60 * 1000;
 const JOIN_REQ_TTL = 90 * 1000;
@@ -31,8 +35,9 @@ const MAX_CHAT = 300;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 const dashless = (u) => String(u || '').replace(/-/g, '').toLowerCase();
-const peerIdOf = (uuid) => 'zerow-' + dashless(uuid);
-const uuidOfPeer = (id) => (/^zerow-([0-9a-f]{32})$/.exec(String(id)) || [])[1] || null;
+// Broker id: a one-way hash of the Minecraft UUID, so the broker (a third party by default) never
+// sees which accounts are online or who contacts whom. Friends compute it from the UUID they know.
+const peerIdOf = (uuid) => 'zerow-' + crypto.createHash('sha256').update('zerow-peer-v2|' + dashless(uuid)).digest('hex').slice(0, 32);
 const rid = () => crypto.randomBytes(9).toString('base64url');
 
 /** Minecraft's server-id hash: SHA-1 as a signed two's-complement hex number. */
@@ -51,6 +56,12 @@ function mcHash(str) {
 function serverIdFor(nonceA, nonceB, fpA, fpB) {
   return mcHash(['zerow-friends-v1', ...[nonceA, nonceB].sort(), ...[fpA, fpB].sort()].join('|'));
 }
+/** Mojang proof for a friend request note (no connection involved). */
+const noteServerId = (from, to, ts, nonce) => mcHash(['zerow-note-v1', from, to, ts, nonce].join('|'));
+/** Mojang proof for a connection offer, used until two friends share a key. */
+const connServerId = (from, to, ts, nonce) => mcHash(['zerow-conn-v1', from, to, ts, nonce].join('|'));
+/** Connection offer signed with the key two friends share. */
+const connMac = (key, from, to, ts, nonce) => crypto.createHmac('sha256', Buffer.from(key, 'hex')).update(['zerow-conn-v1', from, to, ts, nonce].join('|')).digest('hex');
 
 // ------------------------------------------------------------------ Mojang (production)
 const SESSION = 'https://sessionserver.mojang.com/session/minecraft';
@@ -104,21 +115,32 @@ function testVerifier(offlineUuid) {
 }
 
 // ------------------------------------------------------------------ store
+/**
+ * Friends, requests, chat history and friend keys: encrypted on disk (secure-store.js).
+ * If the file is encrypted but the key is not available right now, nothing is written, so it
+ * can never be replaced by an empty list.
+ */
 class Store {
   constructor(file) {
     this.file = file;
-    this.data = { friends: {}, incoming: {}, outgoing: {}, chats: {}, settings: { openToFriends: false } };
-    try { Object.assign(this.data, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { /* first run */ }
-    for (const k of ['friends', 'incoming', 'outgoing', 'chats']) this.data[k] = this.data[k] || {};
-    this.data.settings = { openToFriends: false, ...(this.data.settings || {}) };
+    this.data = { friends: {}, incoming: {}, outgoing: {}, chats: {}, declined: {}, settings: { openToFriends: false, requests: 'everyone' } };
+    const r = secure.readJson(file);
+    this.locked = r.locked;
+    if (r.data && typeof r.data === 'object') Object.assign(this.data, r.data);
+    else if (r.damaged) { try { fs.copyFileSync(file, `${file}.damaged-${Date.now()}`); } catch { /* ignore */ } }
+    for (const k of ['friends', 'incoming', 'outgoing', 'chats', 'declined']) this.data[k] = this.data[k] || {};
+    this.data.settings = { openToFriends: false, requests: 'everyone', ...(this.data.settings || {}) };
+    if (r.data && !r.encrypted && secure.available()) { secure.shred(file); this._write(); }   // old plain file: encrypt it now
+  }
+  _write() {
+    if (this.locked) return;
+    try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); secure.writeJson(this.file, this.data); } catch { /* best effort */ }
   }
   save() {
     clearTimeout(this._t);
-    this._t = setTimeout(() => {
-      try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data)); fs.renameSync(this.file + '.tmp', this.file); } catch { /* best effort */ }
-    }, 150);
+    this._t = setTimeout(() => this._write(), 150);
   }
-  flush() { clearTimeout(this._t); try { fs.writeFileSync(this.file, JSON.stringify(this.data)); } catch { /* ignore */ } }
+  flush() { clearTimeout(this._t); this._write(); }
 }
 
 // ------------------------------------------------------------------ service
@@ -147,6 +169,9 @@ class Social extends EventEmitter {
     this.sentInvites = new Map();    // host: uuid -> expires
     this.joinReqs = new Map();       // host: uuid -> { rid, at }
     this.pendingJoins = new Map();   // guest: rid -> { resolve, reject, timer }
+    this.noteSentAt = new Map();     // uuid -> when a request note was last sent
+    this.seen = new Map();           // nonces already used (no replays)
+    this.verifyPer = new Map();      // uuid -> last Mojang check (rate limit)
     this.myStatus = { app: 'launcher' };
     this.hosting = { open: false, port: 0 };
     this.skins = new Map();
@@ -167,6 +192,7 @@ class Social extends EventEmitter {
     }
     this.me = { uuid: dashless(acc.uuid), name: acc.name };
     this.store = new Store(path.join(this.dir, `friends-${this.me.uuid}.json`));
+    fs.rmSync(path.join(this.dir, 'skins'), { recursive: true, force: true });   // skin cache of older versions
     this.enabled = true;
     this.reason = 'Connecting';
     this.transport.start({ id: peerIdOf(this.me.uuid), ...this.opts.brokerConfig() });
@@ -199,10 +225,14 @@ class Social extends EventEmitter {
       this._changed();
     });
     t.on('unavailable', ({ peerId }) => {
-      const u = uuidOfPeer(peerId);
+      const u = this._uuidFor(peerId);
       if (u) { this.connecting.delete(u); this._setOffline(u); }
     });
     t.on('open', (c) => this._onOpen(c));
+    t.on('note', ({ peerId, note }) => { this._onNote(peerId, note).catch(() => {}); });
+    t.on('offer-check', ({ checkId, peerId, metadata }) => {
+      this._checkOffer(peerId, metadata).then((ok) => t.replyOffer(checkId, ok), () => t.replyOffer(checkId, false));
+    });
     t.on('data', ({ connId, data }) => this._onData(connId, data));
     t.on('binary', ({ connId, buf }) => {
       const tun = this.tunnels.get(connId);
@@ -239,8 +269,8 @@ class Social extends EventEmitter {
         if (friend) { this.status.set(u, sanitizeStatus(m.status)); this._changed(); }
         break;
       case 'friend-req':
-        if (friend) { this.transport.send(connId, { t: 'friend-accept' }); break; }
-        if (this.store.data.outgoing[u]) { this._makeFriends(u, c.name); this.transport.send(connId, { t: 'friend-accept' }); break; }
+        if (friend) { this.transport.send(connId, { t: 'friend-accept' }); this._shareKey(c); break; }
+        if (this.store.data.outgoing[u]) { this._makeFriends(u, c.name); this.transport.send(connId, { t: 'friend-accept' }); this._shareKey(c); break; }
         if (!this.store.data.incoming[u] && Object.keys(this.store.data.incoming).length < 200) {
           this.store.data.incoming[u] = { uuid: u, name: c.name, at: Date.now() };
           this.store.save();
@@ -250,8 +280,16 @@ class Social extends EventEmitter {
         break;
       case 'friend-accept':
         if (this.store.data.outgoing[u] || friend) {
+          if (!friend) this._notify({ kind: 'friend', uuid: u, name: c.name, text: `${c.name} accepted your friend request` });
           this._makeFriends(u, c.name);
-          this._notify({ kind: 'friend', uuid: u, name: c.name, text: `${c.name} accepted your friend request` });
+          this._shareKey(c);
+        }
+        break;
+      case 'key':
+        // the key both friends sign connection offers with, chosen by the one with the lower id
+        if (friend && u < this.me.uuid && typeof m.k === 'string' && /^[0-9a-f]{64}$/.test(m.k) && this.store.data.friends[u].key !== m.k) {
+          this.store.data.friends[u].key = m.k;
+          this.store.save();
         }
         break;
       case 'friend-decline':
@@ -308,7 +346,7 @@ class Social extends EventEmitter {
       if (m.t === 'hello' && c.state === 'hello') {
         const u = dashless(m.uuid);
         if (m.v !== PROTO || !/^[0-9a-f]{32}$/.test(u) || !NAME_RE.test(String(m.name || '')) || typeof m.nonce !== 'string' || m.nonce.length < 16) return this.transport.close(c.id);
-        if (uuidOfPeer(c.peerId) !== u || u === this.me.uuid) return this.transport.close(c.id);   // must match the broker id it connected as
+        if (peerIdOf(u) !== c.peerId || u === this.me.uuid) return this.transport.close(c.id);   // must match the broker id it connected as
         c.claim = { uuid: u, name: m.name };
         c.theirs = m.nonce.slice(0, 64);
         c.state = 'proving';
@@ -356,6 +394,7 @@ class Social extends EventEmitter {
       // deliver chat messages written while they were offline
       for (const x of this._chat(u)) if (x.from === this.me.uuid && !x.delivered) this.transport.send(c.id, { t: 'msg', id: x.id, text: x.text });
       if (!this.status.has(u)) this.status.set(u, { app: 'launcher' });
+      this._shareKey(c);
       this._loadSkin(u);
       this._notify({ kind: 'online', uuid: u, name: c.name, text: `${c.name} is online`, quiet: true });
     } else if (d.outgoing[u]) {
@@ -388,12 +427,14 @@ class Social extends EventEmitter {
   _pollFriends() {
     if (!this.enabled || !this.ready) return;
     const d = this.store.data;
-    for (const u of [...Object.keys(d.friends), ...Object.keys(d.outgoing)]) {
+    for (const u of Object.keys(d.friends)) {
       if (this.byUuid.has(u) || this.connecting.has(u)) continue;
       this.connecting.add(u);
-      this.transport.connect(peerIdOf(u), { kind: 'control' });
+      this._connectTo(u, { kind: 'control' }).catch(() => this.connecting.delete(u));
       setTimeout(() => this.connecting.delete(u), AUTH_TIMEOUT + 5000);
     }
+    // people you asked: a signed note now and then, never a connection (that would show them your IP)
+    for (const u of Object.keys(d.outgoing)) if (!d.friends[u]) this._sendRequestNote(u, false).catch(() => {});
   }
 
   _sweepExpired() {
@@ -418,10 +459,11 @@ class Social extends EventEmitter {
     if (d.friends[who.uuid]) throw new Error(`${who.name} is already your friend.`);
     if (d.incoming[who.uuid]) return this.accept(who.uuid);
     d.outgoing[who.uuid] = { uuid: who.uuid, name: who.name, at: Date.now() };
+    if (d.declined) delete d.declined[who.uuid];
     this.store.save();
     const cid = this.byUuid.get(who.uuid);
     if (cid) this.transport.send(cid, { t: 'friend-req', name: this.me.name });
-    else { this.connecting.delete(who.uuid); this._pollFriends(); }
+    else await this._sendRequestNote(who.uuid, true).catch(() => {});
     this._changed();
     return { name: who.name };
   }
@@ -433,6 +475,7 @@ class Social extends EventEmitter {
     this._makeFriends(u, r.name);
     const cid = this.byUuid.get(u);
     if (cid) { this.transport.send(cid, { t: 'friend-accept' }); this._onVerified(this.conns.get(cid)); }
+    else this._pollFriends();      // you accepted: now you connect to them (they asked, so they expect you)
     return { name: r.name };
   }
 
@@ -440,6 +483,7 @@ class Social extends EventEmitter {
     this._need();
     const u = dashless(uuid), d = this.store.data;
     const r = d.incoming[u] || d.outgoing[u];
+    if (d.incoming[u]) { d.declined = d.declined || {}; d.declined[u] = Date.now(); }   // quietly: they are not told
     delete d.incoming[u]; delete d.outgoing[u];
     this.store.save();
     const cid = this.byUuid.get(u);
@@ -492,6 +536,25 @@ class Social extends EventEmitter {
     this.sentInvites.set(u, Date.now() + INVITE_TTL);
     this.transport.send(cid, { t: 'invite', world: st.world || 'my world', version: st.version || '' });
     return { name: this._name(u) };
+  }
+
+  /** Deletes every chat conversation (on disk too). */
+  clearChats() {
+    if (!this.store) return 0;
+    const n = Object.values(this.store.data.chats).reduce((a, l) => a + l.length, 0);
+    this.store.data.chats = {};
+    this.unread.clear();
+    this.store.flush();
+    this._changed();
+    return n;
+  }
+
+  /** Off: friend requests from people you have not added yourself are ignored. */
+  setAllowRequests(on) {
+    this._need();
+    this.store.data.settings.requests = on ? 'everyone' : 'off';
+    this.store.save();
+    this._changed();
   }
 
   setOpenToFriends(on) {
@@ -613,7 +676,7 @@ class Social extends EventEmitter {
         const tid = rid();
         const queue = [];
         this._pendingTunnels.set(tid, { socket, queue });
-        this.transport.connect(peerIdOf(u), { kind: 'tunnel', token, tid });
+        this._connectTo(u, { kind: 'tunnel', token, tid }).catch(() => { this._pendingTunnels.delete(tid); socket.destroy(); });
         setTimeout(() => { if (this._pendingTunnels.has(tid)) { this._pendingTunnels.delete(tid); socket.destroy(); } }, 30000);
       });
       srv.on('error', reject);
@@ -643,7 +706,19 @@ class Social extends EventEmitter {
     const s = { ...this.myStatus };
     s.joinable = (s.where === 'singleplayer' || s.where === 'hosting');
     s.open = !!this.store.data.settings.openToFriends;
+    if (this.store.data.settings.shareActivity === false) {
+      // activity hidden: friends only see "in game" / "in the launcher"
+      return { app: s.app === 'game' ? 'game' : 'launcher', where: s.app === 'game' ? 'menu' : 'launcher', joinable: false, open: false };
+    }
     return s;
+  }
+
+  setShareActivity(on) {
+    this._need();
+    this.store.data.settings.shareActivity = !!on;
+    this.store.save();
+    for (const cid of this.byUuid.values()) this.transport.send(cid, { t: 'status', status: this._publicStatus() });
+    this._changed();
   }
 
   // ---------------------------------------------------------------- snapshot for the UIs
@@ -665,7 +740,7 @@ class Social extends EventEmitter {
       friends,
       incoming: Object.values(d.incoming), outgoing: Object.values(d.outgoing),
       joinRequests: [...this.joinReqs.entries()].map(([uuid, r]) => ({ uuid, name: r.name, at: r.at })),
-      hosting: this.hosting, openToFriends: !!d.settings.openToFriends, myStatus: this._publicStatus(),
+      hosting: this.hosting, openToFriends: !!d.settings.openToFriends, allowRequests: d.settings.requests !== 'off', shareActivity: d.settings.shareActivity !== false, myStatus: this._publicStatus(),
       online: friends.filter((f) => f.online).length,
     };
   }
@@ -675,9 +750,119 @@ class Social extends EventEmitter {
   _name(u) { const d = this.store.data; return (d.friends[u] || d.incoming[u] || d.outgoing[u] || {}).name || 'Your friend'; }
   _chat(u) { return (this.store.data.chats[u] = this.store.data.chats[u] || []); }
   _trimChat(u) { const l = this._chat(u); if (l.length > MAX_CHAT) l.splice(0, l.length - MAX_CHAT); }
+  // ---------------------------------------------------------------- privacy: who may connect
+  /** Signed metadata for a connection offer: the shared key once there is one, Mojang proof before. */
+  async _auth(u) {
+    const ts = Date.now(), nonce = crypto.randomBytes(16).toString('hex');
+    const key = this.store.data.friends[u] && this.store.data.friends[u].key;
+    if (key) return { uuid: this.me.uuid, ts, nonce, mac: connMac(key, this.me.uuid, u, ts, nonce) };
+    await this.v.join(this.account, connServerId(this.me.uuid, u, ts, nonce));
+    return { uuid: this.me.uuid, ts, nonce, name: this.me.name };
+  }
+
+  async _connectTo(u, metadata) {
+    const auth = await this._auth(u);
+    this.transport.connect(peerIdOf(u), { ...metadata, auth });
+  }
+
+  /**
+   * Decides whether an incoming offer may be answered. Answering starts WebRTC, which shows both
+   * sides each other's IP address, so only friends and people you sent a request to are answered,
+   * and only when they prove it is really them (anyone can claim a free id on the broker).
+   */
+  async _checkOffer(peerId, md) {
+    if (!this.enabled || !this.me || !this.store) return false;
+    const a = md && md.auth;
+    if (!a || typeof a !== 'object') return false;
+    const u = /^[0-9a-f]{32}$/.test(String(a.uuid || '')) ? a.uuid : null;
+    const d = this.store.data;
+    if (!u || peerIdOf(u) !== peerId || u === this.me.uuid || !(d.friends[u] || d.outgoing[u])) return false;
+    const ts = Number(a.ts), nonce = String(a.nonce || '');
+    if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > PROOF_WINDOW || !/^[0-9a-f]{32}$/.test(nonce)) return false;
+    if (!this._fresh(`${u}:${nonce}`)) return false;                  // replayed offer
+    if (typeof a.mac === 'string') {
+      const key = d.friends[u] && d.friends[u].key;
+      if (!key) return false;
+      const want = Buffer.from(connMac(key, u, this.me.uuid, ts, nonce));
+      const got = Buffer.from(a.mac);
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    }
+    if (typeof a.name !== 'string' || !NAME_RE.test(a.name) || !this._mayVerify(u)) return false;
+    const who = await this.v.hasJoined(a.name, connServerId(u, this.me.uuid, ts, nonce));
+    return !!who && who.uuid === u;
+  }
+
+  /** Friend request without a connection: a note the broker passes on, signed through Mojang. */
+  async _sendRequestNote(u, force) {
+    if (!this.ready || !this.me) return;
+    if (!force && Date.now() - (this.noteSentAt.get(u) || 0) < NOTE_RESEND) return;
+    this.noteSentAt.set(u, Date.now());
+    const ts = Date.now(), nonce = crypto.randomBytes(16).toString('hex');
+    await this.v.join(this.account, noteServerId(this.me.uuid, u, ts, nonce));
+    this.transport.note(peerIdOf(u), { t: 'friend-req', v: PROTO, uuid: this.me.uuid, name: this.me.name, ts, nonce });
+  }
+
+  async _onNote(peerId, note) {
+    if (!this.enabled || !this.me || !this.store || !note) return;
+    const u = /^[0-9a-f]{32}$/.test(String(note.uuid || '')) ? note.uuid : null;
+    const d = this.store.data;
+    if (!u || peerIdOf(u) !== peerId || u === this.me.uuid || note.t !== 'friend-req' || !NAME_RE.test(String(note.name || ''))) return;
+    if (d.friends[u] || d.incoming[u]) return;
+    if (!d.outgoing[u] && (d.settings.requests === 'off' || (d.declined && Date.now() - (d.declined[u] || 0) < DECLINE_TTL))) return;
+    if (Object.keys(d.incoming).length >= 200) return;
+    const ts = Number(note.ts), nonce = String(note.nonce || '');
+    if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > PROOF_WINDOW || !/^[0-9a-f]{32}$/.test(nonce) || !this._fresh(`${u}:${nonce}`)) return;
+    if (!this._mayVerify(u)) return;
+    const who = await this.v.hasJoined(note.name, noteServerId(u, this.me.uuid, ts, nonce));
+    if (!who || who.uuid !== u) return;
+    if (d.outgoing[u]) {                                  // you both asked: friends straight away
+      this._makeFriends(u, who.name);
+      this._notify({ kind: 'friend', uuid: u, name: who.name, text: `You and ${who.name} are now friends` });
+      return this._pollFriends();
+    }
+    d.incoming[u] = { uuid: u, name: who.name, at: Date.now() };
+    this.store.save();
+    this._notify({ kind: 'request', uuid: u, name: who.name, text: `${who.name} wants to be your friend` });
+    this._changed();
+  }
+
+  /** Broker ids are hashes: find the UUID among the people this player knows. */
+  _uuidFor(peerId) {
+    const d = this.store ? this.store.data : {};
+    for (const u of [...Object.keys(d.friends || {}), ...Object.keys(d.outgoing || {}), ...Object.keys(d.incoming || {})]) if (peerIdOf(u) === peerId) return u;
+    return null;
+  }
+
+  /** Each nonce counts once. */
+  _fresh(tag) {
+    const now = Date.now();
+    for (const [k, t] of this.seen) if (now - t > PROOF_WINDOW * 2) this.seen.delete(k);
+    if (this.seen.has(tag)) return false;
+    this.seen.set(tag, now);
+    return true;
+  }
+
+  /** Limits Mojang checks so nobody can flood you (or Mojang in your name) with requests. */
+  _mayVerify(u) {
+    const now = Date.now();
+    this.verifyLog = (this.verifyLog || []).filter((t) => now - t < 60000);
+    if (this.verifyLog.length >= 30 || now - (this.verifyPer.get(u) || 0) < 5000) return false;
+    this.verifyLog.push(now);
+    this.verifyPer.set(u, now);
+    return true;
+  }
+
+  /** The friend with the lower id picks the key and sends it over the verified, encrypted channel. */
+  _shareKey(c) {
+    const u = c && c.uuid, f = u && this.store.data.friends[u];
+    if (!f || !(this.me.uuid < u)) return;
+    if (!f.key) { f.key = crypto.randomBytes(32).toString('hex'); this.store.save(); }
+    this.transport.send(c.id, { t: 'key', k: f.key });
+  }
+
   _makeFriends(u, name) {
     const d = this.store.data;
-    d.friends[u] = { uuid: u, name, addedAt: Date.now() };
+    d.friends[u] = { ...(d.friends[u] || {}), uuid: u, name, addedAt: (d.friends[u] && d.friends[u].addedAt) || Date.now() };
     delete d.incoming[u]; delete d.outgoing[u];
     this.store.save();
     const cid = this.byUuid.get(u);
@@ -689,16 +874,10 @@ class Social extends EventEmitter {
     if (this.skins.has(u) || !this.v.skin) return;
     this.skins.set(u, null);
     try {
-      const file = path.join(this.dir, 'skins', `${u}.png`);
-      let png;
-      if (fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < 6 * 3600 * 1000) png = fs.readFileSync(file);
-      else {
-        const s = await this.v.skin(u);
-        if (!s) return;
-        png = s.png;
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, png);
-      }
+      // memory only: a folder of skins named after friends' ids would reveal who your friends are
+      const s = await this.v.skin(u);
+      if (!s) return;
+      const png = s.png;
       this.skins.set(u, 'data:image/png;base64,' + png.toString('base64'));
       this._changed();
     } catch { /* default skin */ }
@@ -718,4 +897,4 @@ function sanitizeStatus(s) {
   };
 }
 
-module.exports = { Social, mojang, testVerifier, mcHash, serverIdFor, peerIdOf, uuidOfPeer, sanitizeStatus };
+module.exports = { Social, mojang, testVerifier, mcHash, serverIdFor, peerIdOf, sanitizeStatus };

@@ -66,6 +66,10 @@ class SocialTransport extends EventEmitter {
   send(connId, data) { this._post({ type: 'send', connId, data }); }
   sendBinary(connId, buf) { this._post({ type: 'binary', connId, buf }); }
   close(connId) { this._post({ type: 'close', connId }); }
+  /** Answer a held connection offer (see the privacy gate in social-net.js). */
+  replyOffer(checkId, ok) { this._post({ type: 'offer-reply', checkId, ok: !!ok }); }
+  /** Signed note through the broker, without a peer-to-peer connection. */
+  note(peerId, note) { this._post({ type: 'note', peerId, note }); }
   destroy() { if (this.win && !this.win.isDestroyed()) this.win.destroy(); }
 }
 

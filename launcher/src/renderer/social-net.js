@@ -7,6 +7,10 @@
   const conns = new Map();            // connId -> PeerJS DataConnection
   const paused = new Set();
   let peer = null, cfg = null, retry = 0, retryTimer = null, stopped = true;
+  // connection offers waiting for the main process to approve them (checkId -> signalling message)
+  const held = new Map();
+  let nextCheck = 1;
+  let handle = () => {};
 
   const HIGH = 4 * 1024 * 1024, LOW = 1 * 1024 * 1024;
 
@@ -57,6 +61,23 @@
     cfg = m;
     const b = m.broker;
     peer = new Peer(m.id, { host: b.host, port: b.port, path: b.path, secure: b.secure, key: b.key, debug: 0, config: { iceServers: m.ice } });
+    // Privacy gate. Answering an offer starts WebRTC, which tells the other side your IP address.
+    // So nothing is answered until the main process has checked who is asking (a friend, or someone
+    // you sent a request to, proven with a key or with Mojang). Friend requests from anyone else
+    // arrive as signed notes through the broker and are never answered at all.
+    handle = peer._handleMessage.bind(peer);
+    peer._handleMessage = (msg) => {
+      if (msg && msg.type === 'OFFER' && msg.src) {
+        const p = msg.payload || {};
+        if (p.zerowNote) { if (typeof p.zerowNote === 'object') post({ type: 'note', peerId: msg.src, note: p.zerowNote }); return; }
+        if (p.type !== 'data') return;                    // no calls, only data channels
+        const checkId = nextCheck++;
+        held.set(checkId, { msg, at: Date.now() });
+        post({ type: 'offer-check', checkId, peerId: msg.src, metadata: p.metadata || {} });
+        return;
+      }
+      handle(msg);                                        // candidates for held offers are stored by PeerJS until then
+    };
     peer.on('open', () => { retry = 0; post({ type: 'ready' }); });
     peer.on('connection', (conn) => track(conn, true));
     peer.on('disconnected', () => { if (!stopped) schedule(() => { try { peer.reconnect(); } catch { start(cfg); } }); });
@@ -81,6 +102,7 @@
 
   function stop() {
     stopped = true;
+    held.clear();
     clearTimeout(retryTimer);
     for (const c of conns.values()) { try { c.close(); } catch { /* */ } }
     conns.clear(); paused.clear();
@@ -101,6 +123,16 @@
     switch (m.type) {
       case 'start': start(m); break;
       case 'stop': stop(); break;
+      case 'offer-reply': {
+        const h = held.get(m.checkId);
+        held.delete(m.checkId);
+        if (h && m.ok && peer && !peer.destroyed && Date.now() - h.at < 60000) handle(h.msg);
+        break;
+      }
+      case 'note':
+        // a small signed message passed on by the broker: no connection, so no IP addresses exchanged
+        if (peer && peer.socket && !peer.disconnected) peer.socket.send({ type: 'OFFER', dst: m.peerId, payload: { zerowNote: m.note } });
+        break;
       case 'connect':
         if (!peer || peer.disconnected) { post({ type: 'unavailable', peerId: m.peerId }); break; }
         track(peer.connect(m.peerId, { reliable: true, serialization: m.metadata && m.metadata.kind === 'tunnel' ? 'raw' : 'json', metadata: m.metadata || {} }), false);
